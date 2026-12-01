@@ -82,6 +82,7 @@ def test_change_planned_then_flipped(tconn, logs):
                                "undo": "untag it", "why": "cameras"})
     text = L.export(tconn, logs["change"])
     assert "## Entries\n\n### " in text and "· 🕓 planned · VLAN 50 tagged on port 7 (Lumi; W-58)" in text
+    assert "- **Undo:** untag it\n\n### 2026-11-30 ~19:33Z" in text              # a blank line before the next entry
     assert text.index("VLAN 50") < text.index("Hotel UXG")                       # newest first
     assert sorted(p["kind"] for p in made["placements"]) == ["change", "daily"]
     flipped = L.update_entry(tconn, made["id"], status="done", who="Lumi", tested="yes", tested_note="ping ok")

@@ -518,7 +518,9 @@ def _place(tconn, entry_id: int, book_id: int, section_id: int, *, at_top: bool,
     if at_top:
         tconn.execute("UPDATE log_placements SET position = position + 1 WHERE section_id = ?", (section_id,))
         position = 0
-        if not existing and later:
+        heading_entries = tconn.execute("SELECT kind FROM log_books WHERE id = ?", (book_id,)).fetchone()["kind"] \
+            == "change"                                          # ### entries are kept apart by a blank line
+        if (not existing and later) or (existing and heading_entries):
             tail = [""]
     else:
         position = (existing[-1]["position"] + 1) if existing else 0
