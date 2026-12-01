@@ -84,6 +84,68 @@ def cmd_worklogs_move(args):
         raise SystemExit(1)
 
 
+def cmd_tasklists_tidy(args):
+    """The one-shot tidy of the lists' holdovers (tasklists_tidy): done items into ✅ Done, Change logs and the old
+    CHANGELOG files into history, COMPLETE files into ✅ Done, stubs out; --retire makes the old files read-only."""
+    import sqlite3
+    from pathlib import Path
+    from mnemerynne import tasklists_files, tasklists_store as S, tasklists_tidy
+    from mnemerynne.ingest import store
+
+    settings = get_settings()
+    conn = _connect()
+    user = users.get_user(conn, args.user)
+    if user is None:
+        raise SystemExit(f"No user {args.user!r}.")
+    live = db.connect_feature(settings.db_path, S.FEATURE)
+    tconn = live
+    if args.dry_run:                                                    # a copy in memory: nothing real changes
+        tconn = sqlite3.connect(":memory:", isolation_level=None)
+        tconn.row_factory = sqlite3.Row
+        live.backup(tconn)
+    archives = {}                                                       # prefix -> (COMPLETE file, CHANGELOG file)
+    for spec in args.archive or []:
+        prefix, complete_id, changelog_id = spec.split(":")
+        archives[prefix] = (int(complete_id), int(changelog_id))
+
+    def text_of(file_id):
+        row = conn.execute("SELECT * FROM files WHERE id = ? AND deleted_at IS NULL", (file_id,)).fetchone()
+        if row is None:
+            raise SystemExit(f"No file {file_id}.")
+        return row, store.content_path(conn, settings, file_id).read_bytes().decode("utf-8")
+
+    lists = tconn.execute("SELECT * FROM task_lists WHERE kind = 'list' ORDER BY id").fetchall()
+    if args.list:
+        lists = [r for r in lists if r["prefix"] in args.list]
+    out = Path(args.out) if args.out else None
+    for lst in lists:
+        before = S.export(tconn, lst["id"])
+        complete = changelog = None
+        if lst["prefix"] in archives:
+            complete, changelog = (text_of(i) for i in archives[lst["prefix"]])
+        report = tasklists_tidy.tidy(
+            tconn, lst["id"], complete_text=complete[1] if complete else None,
+            changelog_text=changelog[1] if changelog else None,
+            complete_name=complete[0]["display_name"] if complete else "COMPLETE file",
+            changelog_name=changelog[0]["display_name"] if changelog else "CHANGELOG file")
+        print(report.line())
+        after = S.export(tconn, lst["id"])
+        if out is not None:                                             # before/after copies to compare
+            out.mkdir(parents=True, exist_ok=True)
+            (out / f"{lst['prefix']}.before.md").write_text(before, encoding="utf-8")
+            (out / f"{lst['prefix']}.after.md").write_text(after, encoding="utf-8")
+        if not args.dry_run and after != before:
+            tasklists_files.write_list(conn, settings, tconn, lst["id"], actor_id=user["id"],
+                                       summary="tidied (done items into ✅ Done, history kept, stubs out)")
+        if args.retire and complete:
+            for (row, _), kind in ((complete, "complete"), (changelog, "changelog")):
+                done = tasklists_tidy.retire(tconn, lst["id"], row, kind, user["id"])
+                print(f"    {row['display_name']} ({row['id']}): " + ("now read-only" if done else "already read-only"))
+    if args.dry_run:
+        print("DRY RUN: nothing changed (a copy of tasks.db was tidied in memory).")
+    live.close()
+
+
 def cmd_move_back(args):
     """A phase's tables back into core for the code before it (db.move_back): the B-to-A step of an A/B test."""
     from mnemerynne import backup
@@ -839,6 +901,16 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Task prefixes for a log whose list isn't found by name, e.g. MAILWATCH=MW (repeat)")
     p.add_argument("--dry-run", action="store_true", help="Only check each file reads in and back out unchanged")
     p.set_defaults(func=cmd_worklogs_move)
+    p = sub.add_parser("tasklists-tidy", help="Tidy the task lists' holdovers: done items into ✅ Done, Change "
+                                             "logs and old CHANGELOG/COMPLETE files into the lists, stubs out")
+    p.add_argument("--user", required=True, help="Who does it (the files are saved as theirs)")
+    p.add_argument("--list", action="append", help="Only this list's prefix (repeat); default every list")
+    p.add_argument("--archive", action="append", metavar="PREFIX:COMPLETE_ID:CHANGELOG_ID",
+                   help="Fold these old files into the list with this prefix, e.g. W:7357:7358 (repeat)")
+    p.add_argument("--retire", action="store_true", help="Make the --archive files read-only afterwards")
+    p.add_argument("--out", help="A folder for each list's text before and after, to compare")
+    p.add_argument("--dry-run", action="store_true", help="Tidy a copy in memory and change nothing")
+    p.set_defaults(func=cmd_tasklists_tidy)
     p = sub.add_parser("serve", help="Run the web app (or, with --service, one feature of it as its own process)")
     p.add_argument("--service", help="Serve only this feature (mnemerynne/services/registry.py); see "
                                      "deploy/linux/README.md")

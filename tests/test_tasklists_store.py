@@ -122,13 +122,16 @@ def test_undo_one_change_and_a_new_item(tconn):
     S.tick(tconn, list_id, "W-58", who="Edith")
     tick_event = S.events(tconn, list_id, "W-58")[0]["id"]
     S.undo(tconn, tick_event, who="Edith")
-    assert S.export(tconn, list_id) == WORK
+    back = S.item_row(tconn, list_id, "W-58")                               # its text as before, back under 🟠
+    assert back["markdown"] in WORK and not back["done"]
+    assert S._section_colour(tconn, back["section_id"]) == "🟧"            # (at the end of it: a tick moved it to Done)
     with pytest.raises(S.StoreError):
         S.undo(tconn, tick_event, who="Edith")
+    before = S.export(tconn, list_id)
     made = S.add_item(tconn, list_id, colour="🟥", title="Oops", who="Lumi")
     add_event = S.events(tconn, list_id, made["ref"])[0]["id"]
     assert S.undo(tconn, add_event, who="Edith") == {"ref": made["ref"], "removed": True}
-    assert S.export(tconn, list_id) == WORK
+    assert S.export(tconn, list_id) == before
 
 
 def test_criticality_and_fields(tconn):

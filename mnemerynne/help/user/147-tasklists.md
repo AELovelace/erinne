@@ -15,7 +15,8 @@ The page works like [Files](files.md):
   you can see the list but not change it.
 - **In the middle**, the tasks of the place you picked, under a toolbar and a breadcrumb (*Tasklists › Work › W-58*).
   A list's tasks are grouped under their colour sections (🔴 Today, 🟠 This week …); click a section's heading to fold
-  it. Finished tasks are folded together in **✅ Done** at the bottom. Each row shows the box, the ID, the title
+  it. Finished tasks are folded together in **✅ Done** at the bottom: ticking a task moves it there (to the top,
+  newest first) in the list's file too, and reopening it puts it back under its colour. Each row shows the box, the ID, the title
   (⏸️ in front when it's waiting on someone), chips for criticality, owner, a claim (🔒) and the ticket, how many steps
   it has (📝) and when it last changed.
 - **On the right**, the details of the task you picked. With no task picked it shows the list's overview: its prefix
@@ -78,7 +79,9 @@ Everything is saved the moment you do it; there's no Save button.
   **Start a board** makes one named after the task (`w-58-set-up-three-computers`), or **Link a board** takes the
   name of one that exists.
 - **History** lists every change to the task, who made it and how (page, Claude, import). **Undo** puts the task
-  back to how it was before that change (undo the newest change first).
+  back to how it was before that change (undo the newest change first). It also holds the lines from the lists' old
+  hand-written *Change log* sections and CHANGELOG files (shown as imported history, at the time each line named;
+  these can't be undone). There's no separate COMPLETE or CHANGELOG file any more: the old ones are kept read-only.
 
 Changes made by others show up on their own within about 20 seconds, except in the details while you're typing.
 

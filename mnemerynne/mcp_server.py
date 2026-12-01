@@ -1405,7 +1405,7 @@ class Tools:
         Claude; a list without one only its maker's."""
         access = editing.ai_access(conn, caller.user_id, "claude")
         found = []
-        for row in tconn.execute("SELECT * FROM task_lists ORDER BY kind, title"):
+        for row in tconn.execute("SELECT * FROM task_lists WHERE kind NOT IN ('complete', 'changelog') ORDER BY kind, title"):
             if row["file_id"] is None:
                 if row["created_by"] == caller.user_id:
                     found.append(row)

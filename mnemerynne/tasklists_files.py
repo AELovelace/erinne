@@ -148,7 +148,8 @@ def export_all(conn, settings, tconn, now=None) -> int:
     if (local.hour, local.minute) < EXPORT_AFTER:
         return 0
     day = local.date().isoformat()
-    lists = tconn.execute("SELECT * FROM task_lists WHERE file_id IS NOT NULL").fetchall()
+    lists = tconn.execute("SELECT * FROM task_lists WHERE file_id IS NOT NULL AND kind NOT IN ('complete', 'changelog')"
+                          ).fetchall()                          # an old, read-only COMPLETE / CHANGELOG file isn't exported
     files = {}
     for row in lists:
         f = conn.execute("SELECT * FROM files WHERE id = ? AND deleted_at IS NULL", (row["file_id"],)).fetchone()

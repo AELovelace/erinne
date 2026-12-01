@@ -286,9 +286,9 @@ def open_items(tconn, list_ids: list[int], *, colours: tuple[str, ...] = (), cri
 
 def events(tconn, list_id: int, item_ref: str | None = None, limit: int = 200) -> list[sqlite3.Row]:
     if item_ref:
-        return tconn.execute("SELECT * FROM task_events WHERE list_id = ? AND item_ref = ? ORDER BY id DESC LIMIT ?",
-                             (list_id, item_ref, limit)).fetchall()
-    return tconn.execute("SELECT * FROM task_events WHERE list_id = ? ORDER BY id DESC LIMIT ?",
+        return tconn.execute("SELECT * FROM task_events WHERE list_id = ? AND item_ref = ? ORDER BY at DESC, id DESC"
+                             " LIMIT ?", (list_id, item_ref, limit)).fetchall()      # newest first, old history in its place
+    return tconn.execute("SELECT * FROM task_events WHERE list_id = ? ORDER BY at DESC, id DESC LIMIT ?",
                          (list_id, limit)).fetchall()
 
 
@@ -328,8 +328,10 @@ def change(tconn, list_id: int, ref: str, op: str, apply, *, who: str, summary: 
         if override and holder is not None and holder["agent"] != (agent or ""):
             summary += f" (claim held by {holder['agent']}; override: {override.strip()})"
         _event(tconn, list_id, ref, who, user_id, via, op, summary, row["markdown"], "\n".join(item.lines))
-        if op == "recolour":
-            _move_to_colour_section(tconn, list_id, ref)
+        if op == "recolour" or op == "reopen":
+            _move_to_colour_section(tconn, list_id, ref)          # open again: back under its colour's heading
+        elif op == "tick":
+            move_to_done(tconn, list_id, ref)                       # finished: to the top of ✅ Done
         return item_dict(item_row(tconn, list_id, ref))
 
 
@@ -365,11 +367,73 @@ def _move_to_colour_section(tconn, list_id: int, ref: str) -> None:
         return
     target = tconn.execute("SELECT id FROM task_sections WHERE list_id = ? AND colour = ? ORDER BY position LIMIT 1",
                            (list_id, row["colour"])).fetchone()
+    here = _section_colour(tconn, row["section_id"])
+    if target is None and here == "✅":                    # reopened, and the list has no heading for its colour:
+        target = tconn.execute(                          # out of Done, into the first open-colour section
+            f"SELECT id FROM task_sections WHERE list_id = ? AND colour IN ({','.join('?' * len(T.OPEN_BOXES))})"
+            " ORDER BY position LIMIT 1", (list_id, *T.OPEN_BOXES)).fetchone()
     if target is None or target["id"] == row["section_id"]:
         return
+    _hand_on_tail(tconn, row)
     last = tconn.execute("SELECT coalesce(max(position), -1) FROM task_items WHERE section_id = ?",
                          (target["id"],)).fetchone()[0]
     tconn.execute("UPDATE task_items SET section_id = ?, position = ? WHERE id = ?", (target["id"], last + 1, row["id"]))
+
+
+def done_section(tconn, list_id: int, *, create: bool = True) -> sqlite3.Row | None:
+    """The list's ✅ Done section: the first ✅ heading at level 2 (else any ✅ heading). With `create`, a list
+    without one gets "## ✅ Done" at its end."""
+    rows = tconn.execute("SELECT * FROM task_sections WHERE list_id = ? AND colour = '✅' ORDER BY position",
+                         (list_id,)).fetchall()
+    for row in rows:
+        if (row["heading"] or "").startswith("## "):
+            return row
+    if rows:
+        return rows[0]
+    if not create:
+        return None
+    last = tconn.execute("SELECT coalesce(max(position), 0) FROM task_sections WHERE list_id = ?",
+                         (list_id,)).fetchone()[0]
+    section_id = tconn.execute("INSERT INTO task_sections(list_id, position, heading, pre, pre_lines, colour)"
+                               " VALUES (?, ?, '## ✅ Done', '', 1, '✅')", (list_id, last + 1)).lastrowid
+    return tconn.execute("SELECT * FROM task_sections WHERE id = ?", (section_id,)).fetchone()
+
+
+def _hand_on_tail(tconn, row: sqlite3.Row) -> None:
+    """An item leaving its section leaves behind any text after it that isn't blank (a "---" before the next
+    heading): the item now last there takes it, or the section's own text when none is left."""
+    if not (row["tail"] or "").strip():
+        return
+    before = tconn.execute("SELECT * FROM task_items WHERE section_id = ? AND id != ? ORDER BY position DESC LIMIT 1",
+                           (row["section_id"], row["id"])).fetchone()
+    if before is not None and before["position"] < row["position"]:
+        if not (before["tail"] or "").strip():
+            tconn.execute("UPDATE task_items SET tail = ?, tail_lines = ? WHERE id = ?",
+                          (row["tail"], row["tail_lines"], before["id"]))
+    elif before is None:
+        section = tconn.execute("SELECT * FROM task_sections WHERE id = ?", (row["section_id"],)).fetchone()
+        lines = _lines(section["pre"], section["pre_lines"]) + _lines(row["tail"], row["tail_lines"])
+        pre, n = _join(lines)
+        tconn.execute("UPDATE task_sections SET pre = ?, pre_lines = ? WHERE id = ?", (pre, n, section["id"]))
+    tconn.execute("UPDATE task_items SET tail = '', tail_lines = 0 WHERE id = ?", (row["id"],))
+
+
+def move_to_done(tconn, list_id: int, ref: str, *, top: bool = True) -> None:
+    """A finished item goes to ✅ Done (the top, newest first; `top=False` for the end)."""
+    row = item_row(tconn, list_id, ref)
+    if not row["done"]:
+        return
+    target = done_section(tconn, list_id)
+    if target["id"] == row["section_id"]:
+        return
+    _hand_on_tail(tconn, row)
+    if top:
+        tconn.execute("UPDATE task_items SET position = position + 1 WHERE section_id = ?", (target["id"],))
+        position = 0
+    else:
+        position = tconn.execute("SELECT coalesce(max(position), -1) + 1 FROM task_items WHERE section_id = ?",
+                                 (target["id"],)).fetchone()[0]
+    tconn.execute("UPDATE task_items SET section_id = ?, position = ? WHERE id = ?", (target["id"], position, row["id"]))
 
 
 # -- the operations (each one change)
@@ -466,8 +530,10 @@ def undo(tconn, event_id: int, *, who: str, user_id: int | None = None) -> dict:
             raise NotFound("There's no such change to undo.")
         if ev["undone_by"] is not None:
             raise StoreError("That change was already undone.")
+        if ev["op"] in ("legacy", "import", "tidy"):
+            raise StoreError("That's history brought in from the old files; there's nothing to undo.")
         later = tconn.execute("SELECT id FROM task_events WHERE list_id = ? AND item_ref = ? AND id > ? AND undone_by IS NULL"
-                              " AND op != 'undo'", (ev["list_id"], ev["item_ref"], event_id)).fetchone()
+                              " AND op NOT IN ('undo', 'legacy')", (ev["list_id"], ev["item_ref"], event_id)).fetchone()
         if later is not None:
             raise StoreError("The item changed again after that; undo the later change first.")
         if ev["op"] == "remove":                          # removed as text: it comes back, at the end of its colour's section
@@ -494,8 +560,11 @@ def undo(tconn, event_id: int, *, who: str, user_id: int | None = None) -> dict:
             _save_item(tconn, row, item, _section_colour(tconn, row["section_id"]))
             undo_id = _event(tconn, ev["list_id"], ev["item_ref"], who, user_id, "undo", "undo",
                              f"undid: {ev['summary']}", row["markdown"], ev["before"])
-            if ev["op"] == "recolour":
-                _move_to_colour_section(tconn, ev["list_id"], ev["item_ref"])
+            if ev["op"] in ("recolour", "tick", "reopen"):
+                if item.done:
+                    move_to_done(tconn, ev["list_id"], ev["item_ref"])     # an undone reopen: back to ✅ Done
+                else:
+                    _move_to_colour_section(tconn, ev["list_id"], ev["item_ref"])   # an undone tick: back to its colour
             result = item_dict(item_row(tconn, ev["list_id"], ev["item_ref"]))
         tconn.execute("UPDATE task_events SET undone_by = ? WHERE id = ?", (undo_id, event_id))
         return result

@@ -47,8 +47,8 @@ def _who(user) -> str:
 def visible_lists(conn, t, user_id: int) -> list[sqlite3.Row]:
     access = fs.Access.of(conn, user_id)
     found = []
-    for row in t.execute("SELECT * FROM task_lists ORDER BY kind, title"):
-        if row["file_id"] is None:
+    for row in t.execute("SELECT * FROM task_lists WHERE kind NOT IN ('complete', 'changelog') ORDER BY kind, title"):
+        if row["file_id"] is None:                       # (an old COMPLETE / CHANGELOG file is kept read-only, not shown)
             if row["created_by"] == user_id:
                 found.append(row)
             continue
