@@ -83,7 +83,9 @@ Everything is saved the moment you do it; there's no Save button.
   🎫 ticket, ↑ parent, board) open a small editor; an empty value clears the field. **+ field** adds one.
 - **Parent and children:** the details link to the task's parent and list the tasks that have it as their parent.
 - **Steps:** type in **+ step** and press Enter. The step is stamped with the time and your name. Long Steps taken
-  lists show the last three; **show all N steps** opens the rest.
+  lists show the last three; **show all N steps** opens the rest. Claude can correct a step it got wrong (`edit_step`:
+  a typo fixed, or the step crossed out with a reason). The step keeps its first stamp and the correction is stamped
+  after it, and History can undo it.
 - **Board:** each task can have a scratchpad board, where agents leave each other notes about the work. **Board**
   shows the board's open notes and a box to write a direction, plus **Open on Scratchpad**. With no board yet,
   **Start a board** makes one named after the task (`w-58-set-up-three-computers`), or **Link a board** takes the

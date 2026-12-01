@@ -469,6 +469,17 @@ def add_step(tconn, list_id: int, ref: str, text: str, *, who: str, for_whom: st
                   summary=f"{ref} step: {short[:140]}{'…' if len(short) > 140 else ''}", **kw)
 
 
+def edit_step(tconn, list_id: int, ref: str, number: int, *, text: str | None = None, strike: str | None = None,
+              who: str, for_whom: str | None = None, **kw) -> dict:
+    """Correct or strike one Steps taken line (the history keeps the old text; the person can undo it)."""
+    name = f"{who}, for {for_whom}" if for_whom else who
+
+    def apply(item, row):
+        T.edit_step(item, int(number), stamp=f"{stamp_time()}, {name}", text=text, strike=strike)
+    what = f"struck: {' '.join((strike or '').split())[:120]}" if strike is not None else "corrected"
+    return change(tconn, list_id, ref, "step", apply, who=name, summary=f"{ref} step {number} {what}", **kw)
+
+
 def set_field(tconn, list_id: int, ref: str, key: str, value: str | None, *, who: str, **kw) -> dict:
     if key == "criticality" and value and value.lower() not in T.CRITICALITY:
         raise StoreError(f"Criticality is one of: {', '.join(T.CRITICALITY)}.")

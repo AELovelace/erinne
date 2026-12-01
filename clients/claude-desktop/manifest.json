@@ -269,6 +269,10 @@
       "description": "Add a Steps taken line to a task"
     },
     {
+      "name": "edit_step",
+      "description": "Correct or strike one Steps taken line of a task"
+    },
+    {
       "name": "tick_task",
       "description": "Tick a task done"
     },

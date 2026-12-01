@@ -161,7 +161,7 @@ One call files the record in every right place (P1). Same `name=` / `for_whom=` 
 |---|---|
 | **`log_entry`**(title, text, refs=[…], tested=`yes/partly/no/n-a`, tested_note, links=[…], apps=[…], topic=None, by_edith=false, step=None) | Adds a work entry to **today's daily log** (under the topic for its main ref, or a new topic), to the **app log** of every app its refs or `apps` name (`MN-25` → Mnemerynne 7430, `SY-23` → SynchroHRM 7428), and links it to each ref. Returns the entry ID and every place it was filed |
 | **`log_change`**(system, title, old, new, undo, why, status=`planned/done/temporary/…`, tested, tested_note, refs, links, by_edith) | Adds a **change-log entry** to that system's change log (by name or prefix: `Network`, `NW`, `7513`), and the matching line in today's daily log and app log, in one call. `status="planned"` keeps it 🕓 until flipped |
-| **`update_log_entry`**(entry_id, add_text / tested / status / correct / strike, revision) | Adds a line to an entry, sets tested, **flips a planned change to done / not done / undone** (P6), or corrects/strikes it. The history keeps the old wording |
+| **`update_log_entry`**(entry_id, add_text / tested / status / correct / strike / link / refs / at, revision, full) | Adds a line to an entry, sets tested, **flips a planned change to done / not done / undone** (P6), corrects/strikes it, or corrects its time (`at`, 1.14). `full=true` answers with the whole text. The history keeps the old wording |
 | **`get_log`**(day="today" / date, side, who, ref, app) | The day's log as short entry summaries with IDs (not the whole text unless asked), so reading costs little (P4). `app=` gives an app log's recent days; `system=` a change log's recent entries |
 | **`find_log_entries`**(text, ref, app, system, who, since, tested, status) | Questions over every log: "not tested since Monday", "changes still 🕓 planned", "everything on NW-28" (P9) |
 | **`create_log`**(kind, title, library, folder, prefixes) / **`import_log`**(file_id, dry_run) | A new app log or change log (a new app the same day, as the rules ask), or turn one written as a plain file into a live log, same ID: the same pattern as `create_tasklist` / `import_tasklist` |
@@ -290,6 +290,25 @@ Same pattern as the task-list move: **dry run, byte-for-byte audit, one-shot mov
   change and app logs (`import_log`, dry run first). Until then the page is empty and nothing changes for anyone.
 
 ---
+
+### 6.2 Fixes from the first day of use (connector 1.14, MN-26 feedback 2026-12-01)
+
+Four work Lumis used the tools all afternoon and wrote up what went wrong (MN-26 steps). Fixed:
+
+- **Import:** times only from a heading or a bullet's own leading time (`worklogs.entry_at`), never from IDs or dates
+  in the text; follow-on bullets (**Tested:**, **Next:**, Details …) stay lines of the entry above
+  (`worklogs.is_follow_on`); a time-led bullet's title is the words after its time; *who* is a name, with the phrase
+  kept in `log_entries.who_note` (`tasks/0006_worklog_who_note.sql`); Lumi's and Edith's imported entries belong to
+  the importer, so `get_log(mine=true)` finds them; the text is stored without its leading "- "; "Not checked" reads
+  as not tested. Still byte for byte.
+- **Repair:** `mnemerynne worklogs-repair [--book N] [--dry-run]` (`worklogs_repair.py`) fixes the entries already
+  read in, book by book, and keeps a book only if its text comes out byte for byte the same.
+- **Tools:** `edit_step` (correct or strike a task's step), `update_log_entry(at=…, full=…)`, numeric file IDs in
+  `links` (they failed with an empty error), a heads-up on a likely double (same title the same day), "edith" stamped
+  "Edith", `get_log` puts entries with no time last, `update_hit_list` says when the tasks decide `done`, and the
+  refusal for a live log or list says to reconnect the connector when the tools are missing.
+- **Not reproduced:** code spans losing their backticks (entry 568). They survive the store and the drawing, so the
+  text probably lost them before it reached Mnemerynne. Worth checking against that entry on the box.
 
 ## 7. Risks
 

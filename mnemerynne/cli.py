@@ -84,6 +84,27 @@ def cmd_worklogs_move(args):
         raise SystemExit(1)
 
 
+def cmd_worklogs_repair(args):
+    """Fix what the first work-log import read in (worklogs_repair, MN-26 feedback): split-off "Tested"/"Next"
+    entries folded back, times only from headings, who as a name, "mine", the text's leading dash, tested.
+    Every log's text stays byte for byte the same, or that log is left alone."""
+    import sqlite3
+    from mnemerynne import worklogs_files, worklogs_repair, worklogs_store as L
+
+    settings = get_settings()
+    live = db.connect_feature(settings.db_path, L.FEATURE)
+    tconn = live
+    if args.dry_run:                                                    # a copy in memory: nothing real changes
+        tconn = sqlite3.connect(":memory:", isolation_level=None)
+        tconn.row_factory = sqlite3.Row
+        live.backup(tconn)
+    report = worklogs_repair.repair(tconn, book_ids=args.book or None)
+    print(("DRY RUN (nothing changed): " if args.dry_run else "") + "\n".join(report.lines()))
+    live.close()
+    if report.failed:
+        raise SystemExit(1)
+
+
 def cmd_tasklists_tidy(args):
     """The one-shot tidy of the lists' holdovers (tasklists_tidy): done items into ✅ Done, Change logs and the old
     CHANGELOG files into history, COMPLETE files into ✅ Done, stubs out; --retire makes the old files read-only."""
@@ -901,6 +922,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Task prefixes for a log whose list isn't found by name, e.g. MAILWATCH=MW (repeat)")
     p.add_argument("--dry-run", action="store_true", help="Only check each file reads in and back out unchanged")
     p.set_defaults(func=cmd_worklogs_move)
+    p = sub.add_parser("worklogs-repair", help="Fix the entries the first work-log import read in (MN-26): split-off "
+                                               "Tested/Next entries, times, names; the logs' text stays the same")
+    p.add_argument("--book", type=int, action="append", help="Only this log book's ID (repeat); default every log")
+    p.add_argument("--dry-run", action="store_true", help="Repair a copy in memory and change nothing")
+    p.set_defaults(func=cmd_worklogs_repair)
     p = sub.add_parser("tasklists-tidy", help="Tidy the task lists' holdovers: done items into ✅ Done, Change "
                                              "logs and old CHANGELOG/COMPLETE files into the lists, stubs out")
     p.add_argument("--user", required=True, help="Who does it (the files are saved as theirs)")

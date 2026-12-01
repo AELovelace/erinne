@@ -73,7 +73,10 @@ log = logging.getLogger("mnemerynne.mcp")
 #        find_log_entries, create_log, import_log; entries in tasks.db, the logs' files drawn from them; get_task
 #        shows a task's last log entries.
 # 1.13.0: rename_tasklist renames a live list (its title and heading; rename_file renames its file to match).
-MCP_VERSION = "1.13.0"
+# 1.14.0: work-log fixes from the first day (MN-26): edit_step corrects or strikes a task's step; update_log_entry
+#        takes `at` (correct the time) and `full`; log_entry takes a file ID as a number in links and warns about a
+#        likely double; hit lists say when `done` is decided by the tasks; "Edith" stamped with its capital.
+MCP_VERSION = "1.14.0"
 
 PAGE_WIDTH_PX = 1200     # rendered page width: small print stays legible, JPEG stays ~100-300 KB
 PAGE_MAX_PX = 2000       # cap on either side, for unusually long or wide pages
@@ -167,7 +170,8 @@ Task lists (tasks.db; Mnemerynne's Tasklists page):
   filter by colour, criticality, owner, waiting, text); get_task reads one item by its ID (W-58) with its
   steps, claim, children and recent history.
 - Change items one at a time: add_task (gets the next free ID for you), add_step (one Steps taken line;
-  the time comes from Mnemerynne's clock), tick_task (optionally with a closing step), reopen_task,
+  the time comes from Mnemerynne's clock), edit_step (correct or strike a step, e.g. a typo), tick_task
+  (optionally with a closing step), reopen_task,
   update_task (colour 🟥 today · 🟧 this week · 🟨 this month · ⬜ when there's time · 🔚 last; title;
   fields such as owner, waiting, criticality critical/high/medium/low, due, ticket, board, parent).
   Pass `name` with the name you go by in stamps (otherwise your agent label is used).
@@ -1437,7 +1441,7 @@ class Tools:
         label. The label is also who holds claims."""
         label, _ = self._agent_label(conn, caller, agent)
         stamp = "".join(ch for ch in (name or "") if ch not in "()*[]\r\n").strip()[:40]
-        return stamp or label, label
+        return worklogs_store.nice_who(stamp or label), label            # "edith" -> "Edith" (MN-26 feedback)
 
     def _task_item(self, conn, caller: Caller, tconn, ref: str, list_id: int | None = None):
         """(list row, item row) for an ID the caller can see."""
@@ -1532,6 +1536,17 @@ class Tools:
             t, lst["id"], row["ref"], text, who=who, for_whom=for_whom, user_id=caller.user_id, via="tool",
             agent=label), name=name, agent=agent)
         return {**out, "note": "Step added (time from Mnemerynne's clock)."}, []
+
+    def edit_step(self, conn, caller: Caller, ref: str, step: int, text: str | None = None,
+                  strike: str | None = None, list_id: int | None = None, name: str | None = None,
+                  agent: str | None = None, for_whom: str | None = None) -> tuple[dict, list[int]]:
+        if (text is None) == (strike is None):
+            raise Refused("Give either text (the corrected step) or strike (why it's wrong), not both.", "invalid")
+        out = self._task_change(conn, caller, ref, list_id, lambda t, lst, row, who, label: tasklists_store.edit_step(
+            t, lst["id"], row["ref"], step, text=text, strike=strike, who=who, for_whom=for_whom,
+            user_id=caller.user_id, via="tool", agent=label), name=name, agent=agent)
+        return {**out, "note": "Step corrected; its first stamp stays and the change is stamped after it."
+                if text is not None else "Step crossed out with your reason; it stays in the record."}, []
 
     def tick_task(self, conn, caller: Caller, ref: str, closing_step: str | None = None, list_id: int | None = None,
                   name: str | None = None, agent: str | None = None, override: str | None = None) -> tuple[dict, list[int]]:
@@ -1805,6 +1820,8 @@ class Tools:
             library_id = self._log_side(conn, caller, t, library)
             self._log_targets(conn, caller, t, library_id, refs, apps, (change or {}).get("system"), daily)
             who, _ = self._task_who(conn, caller, name, agent)
+            twins = worklogs_store.similar_entries(t, library_id=library_id, title=title,
+                                                   system=(change or {}).get("system"))   # already logged today?
             try:
                 found = worklogs_store.add_entry(
                     t, title=title, text=text, library_id=library_id, refs=refs or (), tested=tested,
@@ -1817,6 +1834,12 @@ class Tools:
                                          actor_id=caller.user_id, via="claude", summary=f"entry {found['id']} ({who})")
         out = self._log_out(found)
         notes = ["Filed (time and day from Mnemerynne's clock). update_log_entry changes it; nothing else to write."]
+        twins = [e for e in twins if e["id"] != found["id"]]
+        if twins:
+            ids = ", ".join(str(e["id"]) for e in twins[:3])
+            notes.append(f"Heads-up: entry {ids} has the same title today, so this may be a double. If it is, strike "
+                         f"one with update_log_entry(strike=\"double of …\").")
+            out["possible_doubles"] = [e["id"] for e in twins[:3]]
         if step and found["refs"]:
             try:
                 self.add_step(conn, caller, found["refs"][0], step, name=name, agent=agent, for_whom=for_whom)
@@ -1862,7 +1885,8 @@ class Tools:
                          tested: str | None = None, tested_note: str | None = None, status: str | None = None,
                          title: str | None = None, text: str | None = None, strike: str | None = None,
                          link=None, refs: list[str] | None = None, revision: int | None = None,
-                         name: str | None = None, agent: str | None = None) -> tuple[dict, list[int]]:
+                         name: str | None = None, agent: str | None = None, at: str | None = None,
+                         full: bool = False) -> tuple[dict, list[int]]:
         if self.propose:
             raise ToolError("Work log entries can't be changed from chat.")
         with db.lend(conn, worklogs_store.FEATURE, "log_books") as t:
@@ -1881,14 +1905,15 @@ class Tools:
                 found = worklogs_store.update_entry(t, entry_id, who=who, user_id=caller.user_id, via="tool",
                                                     add_text=add_text, tested=tested, tested_note=tested_note,
                                                     status=status, title=title, text=text, strike=strike, link=link,
-                                                    refs=refs, revision=revision)
+                                                    refs=refs, revision=revision, at=at)
             except worklogs_store.Stale as exc:
                 raise Refused(f"{exc} Read it again with get_log or find_log_entries.", "conflict") from None
             except worklogs_store.StoreError as exc:
                 raise self._log_refused(exc) from None
             worklogs_files.write_quietly(conn, self.settings, t, worklogs_files.placed_books(found),
                                          actor_id=caller.user_id, via="claude", summary=f"entry {entry_id} ({who})")
-        return {**self._log_out(found), "note": "Changed in every log it's filed in. The person can undo it."}, []
+        return {**self._log_out(found, full=full),
+                "note": "Changed in every log it's filed in. The person can undo it."}, []
 
     def get_log(self, conn, caller: Caller, day: str | None = None, library: str | None = None,
                 app: str | None = None, system: str | None = None, ref: str | None = None, mine: bool = False,
@@ -2070,7 +2095,12 @@ class Tools:
                             " WHERE r.id = ?", (row_id,)).fetchone()
             tasklists_files.write_hit_list_quietly(conn, self.settings, t, hit["hit_list_id"], actor_id=caller.user_id,
                                                    via="claude", summary="row changed")
-        return {"row_id": row_id, "note": "Saved."}, []
+            refs = (t.execute("SELECT refs FROM hit_list_rows WHERE id = ?", (row_id,)).fetchone() or {"refs": ""})["refs"]
+        note = "Saved."
+        if done is not None and refs:                            # MN-26 feedback: say it, don't ignore it quietly
+            note += (f" This row names {refs.replace(',', ', ')}, so it shows done when those tasks are ticked: "
+                     f"tick them with tick_task (the done you sent is kept but the tasks decide).")
+        return {"row_id": row_id, "note": note}, []
 
     def export_tasklist(self, conn, caller: Caller, list_id: int) -> tuple[dict, list[int]]:
         with db.lend(conn, tasklists_store.FEATURE, "task_lists") as t:
@@ -2933,6 +2963,17 @@ def build_server(settings: Settings, get_embedder: Callable[[], Any],
                                             "agent": agent, "for_whom": for_whom}, tools.add_step)
 
     @server.tool(annotations=_EDITS)
+    async def edit_step(ctx: Context, ref: str, step: int, text: str | None = None, strike: str | None = None,
+                        list_id: int | None = None, name: str | None = None, agent: str | None = None,
+                        for_whom: str | None = None) -> dict:
+        """Correct one "Steps taken" line of a task (`step`: 1 = the oldest, as get_task lists them): `text` is the
+        corrected step, or `strike` (the reason) crosses it out. Its first stamp stays and the correction is
+        stamped after it; the person can undo it."""
+        return await call(ctx, "edit_step", {"ref": ref, "step": step, "text": text, "strike": strike,
+                                             "list_id": list_id, "name": name, "agent": agent,
+                                             "for_whom": for_whom}, tools.edit_step)
+
+    @server.tool(annotations=_EDITS)
     async def tick_task(ctx: Context, ref: str, closing_step: str | None = None, list_id: int | None = None,
                         name: str | None = None, agent: str | None = None, override: str | None = None) -> dict:
         """Tick a task done (✅ with the done stamp, keeping its colour for reopening), optionally with a
@@ -3038,15 +3079,17 @@ def build_server(settings: Settings, get_embedder: Callable[[], Any],
                                tested_note: str | None = None, status: str | None = None, title: str | None = None,
                                text: str | None = None, strike: str | None = None, link: str | None = None,
                                refs: list[str] | None = None, revision: int | None = None, name: str | None = None,
-                               agent: str | None = None) -> dict:
+                               agent: str | None = None, at: str | None = None, full: bool = False) -> dict:
         """Change one log entry, in every log it's filed in: `add_text` (a line, stamped), `tested` +
         `tested_note`, `status` (flip a change: planned → done, not_done, undone; the history keeps the flip),
         `title`/`text` (a correction: pass the `revision` you read, so someone else's newer change isn't lost),
-        `strike` (with the reason: it stays, crossed out), `link`, `refs`. The person can undo any change."""
+        `strike` (with the reason: it stays, crossed out), `link`, `refs`, `at` (correct its UTC time: 19:05Z, or
+        2026-12-01T19:05Z). `full=true` answers with the whole text. The person can undo any change."""
         return await call(ctx, "update_log_entry", {"entry_id": entry_id, "add_text": add_text, "tested": tested,
                                                     "tested_note": tested_note, "status": status, "title": title,
                                                     "text": text, "strike": strike, "link": link, "refs": refs,
-                                                    "revision": revision, "name": name, "agent": agent},
+                                                    "revision": revision, "name": name, "agent": agent, "at": at,
+                                                    "full": full},
                           tools.update_log_entry)
 
     @server.tool(annotations=_READ_ONLY)

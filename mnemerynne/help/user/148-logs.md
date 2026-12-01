@@ -54,7 +54,20 @@ for every line). A day's log file is made on the day's first entry, in
 
 You can't edit a live log's file as text: use this page or Claude's log tools. One exception, for older Claude
 sessions: text added at the very **end** of a day's log file (without changing anything above it) is filed as a new
-entry.
+entry. If a Claude session says it can't see the log tools, reconnect the Mnemerynne connector (`/mcp`) in it.
+
+## Fixing an entry
+
+Claude can correct an entry it filed with `update_log_entry`: add a line, set *tested*, flip a planned change to
+done, correct the title or text, strike it with a reason, add a link, or **correct its time** (`at`, e.g. `19:05Z`).
+Every copy of the entry (the day's log, the app log, the change log) changes at once, and the history keeps the old
+version, so you can undo it. When Claude files something with the same title as an entry already logged that day, it
+gets a heads-up that it may be a double.
+
+For the logs moved in on 2026-12-01, an admin runs `mnemerynne worklogs-repair` once on the box (dry run first) to
+fix what the first import got wrong: lines like **Tested:** or **Next:** that had become entries of their own are back
+with their entry, times come only from the heading (never from IDs or dates inside the text), and *who* is a name
+(Lumi, Edith), so "my entries" finds them. The logs' text doesn't change.
 
 ## Ticked tasks
 

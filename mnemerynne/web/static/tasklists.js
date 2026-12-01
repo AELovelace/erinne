@@ -460,6 +460,7 @@
       if (!s.heading) return;                                               // the header: in the overview
       const open = s.items.filter(function (i) { return !i.done; });
       s.items.filter(function (i) { return i.done; }).forEach(function (i) { done.push(i); });
+      if (s.colour === "✅" && !open.length) return;                       // the list's own ✅ Done: its items show in the Done group below
       const shown = open.filter(passes);
       if (!shown.length && filtersActive()) return;
       if (!open.length && !s.pre_html && !s.colour) return;

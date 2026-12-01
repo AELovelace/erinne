@@ -422,6 +422,48 @@ def add_step(item: Item, text: str, *, stamp: str, bullet_header: bool = True) -
     item.lines.insert(end, f"{indent}- {line_text}")
 
 
+def _step_spans(item: Item) -> list[tuple[int, int]]:
+    """Where each Steps taken bullet sits: (first line, line after its last), oldest first."""
+    block = item.steps_block()
+    if block is None:
+        return []
+    start, end, indent, _ = block
+    spans: list[list[int]] = []
+    for i in range(start + 1, end):
+        line = item.lines[i]
+        if line.startswith(indent + "- ") and (len(line) - len(line.lstrip(" \t"))) == len(indent):
+            spans.append([i, i + 1])
+        elif spans and line.strip():
+            spans[-1][1] = i + 1                                  # a step's own wrapped lines
+    return [(a, b) for a, b in spans]
+
+
+def edit_step(item: Item, number: int, *, stamp: str, text: str | None = None, strike: str | None = None) -> str:
+    """Correct step `number` (1 = oldest) to `text`, or cross it out with the reason `strike`. Its original stamp
+    stays, and the change is stamped after it, so the record shows what happened (MN-26 feedback: steps couldn't
+    be corrected). Returns the step's old text."""
+    spans = _step_spans(item)
+    if not 1 <= number <= len(spans):
+        raise FormatError(f"There's no step {number}: this task has {len(spans)}.")
+    if (text is None) == (strike is None):
+        raise FormatError("Give either text (the corrected step) or strike (why it's wrong).")
+    first, after = spans[number - 1]
+    indent = item.lines[first][:len(item.lines[first]) - len(item.lines[first].lstrip(" \t"))]
+    old = " ".join(ln.strip() for ln in item.lines[first:after])[2:].strip()   # without its "- "
+    m = _STEP_STAMP.search(old)
+    words, original = (old[:m.start()].rstrip(), m.group(0).strip()) if m else (old, "")
+    if text is not None:
+        new = " ".join(text.split())
+        if not new:
+            raise FormatError("A corrected step needs some text.")
+        line = f"{new} {original} *(corrected {stamp})*".replace("  ", " ")
+    else:
+        reason = " ".join(strike.split()) or "no reason given"
+        line = f"~~{words}~~ {original} *(struck {stamp}: {reason})*".replace("  ", " ")
+    item.lines[first:after] = [f"{indent}- {line.strip()}"]
+    return old
+
+
 def _steps_insert_point(item: Item) -> int:
     """Where a new Steps taken block goes: before a closing "  *(added …)*" line, else at the end."""
     end = len(item.lines)

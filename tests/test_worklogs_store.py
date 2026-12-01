@@ -50,7 +50,8 @@ def test_import_export_is_exact(tconn, logs):
     mn = L.entries(tconn, ref="MN-26")
     assert len(mn) == 1 and mn[0]["day"] == "2026-12-01" and mn[0]["via"] == "import"
     topic = L.entries(tconn, book_id=day, ref="MN-25")
-    assert len(topic) == 2 and topic[0]["who"] == "Lumi, Edith asked, ~15:40–16:07Z"
+    assert len(topic) == 2 and topic[0]["who"] == "Lumi"                # just the name (MN-26 feedback)
+    assert topic[0]["who_note"] == "Lumi, Edith asked, ~15:40–16:07Z"       # the phrase as written, kept
 
 
 def test_one_call_files_everywhere(tconn, logs):

@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from mnemerynne import db, tasklists_store as S, worklogs as W
 from mnemerynne.tasklists_store import NotFound, Stale, StoreError, now_utc, today_in
@@ -155,7 +155,7 @@ def import_text(tconn, text: str, *, kind: str, title: str, file_id: int | None 
                 (book_id, position, section.heading, pre, pre_n, role, section_day, topic_ref)).lastrowid
             for entry_position, entry in enumerate(section.entries):
                 _import_entry(tconn, book_id, kind, section_id, entry_position, entry, section, current_day,
-                              library_id, known, topic_ref)
+                              library_id, known, topic_ref, user_id)
                 count += 1
         _bump(tconn, [book_id])
         tconn.execute("INSERT INTO log_events(book_id, who, user_id, via, op, summary) VALUES (?, ?, ?, 'import',"
@@ -164,30 +164,72 @@ def import_text(tconn, text: str, *, kind: str, title: str, file_id: int | None 
     return book_id
 
 
+_NAMES = ("Lumi", "Edith", "Mnemerynne")
+
+
+def who_name(phrase: str | None) -> tuple[str, str | None]:
+    """A stamp phrase -> (the name, the phrase when it says more than the name). 'Edith ran it, Lumi read the
+    result, ~19:05Z' -> ('Edith', that phrase); 'Lumi, 15:40Z' -> ('Lumi', None); 'edith' -> ('Edith', None)."""
+    raw = " ".join((phrase or "").split())
+    if not raw:
+        return "", None
+    first = None
+    for name in _NAMES:                                         # the first known name in the phrase wins
+        m = re.search(rf"\b{name}\b", raw, re.I)
+        if m and (first is None or m.start() < first[0]):
+            first = (m.start(), name)
+    if first:
+        name = first[1]
+    else:
+        word = re.split(r"[,;(~]| for | via ", raw, maxsplit=1)[0].strip()
+        name = nice_who(word) or raw[:40]
+    rest = re.sub(r"[\s,;]*~?\d{1,2}:\d{2}(?:[–-]\d{1,2}:\d{2})?Z", "", raw).strip(" ,;")   # times aren't news
+    return name, (raw if rest.lower() != name.lower() else None)
+
+
+def nice_who(who: str | None) -> str:
+    """A stamp name as people write it: a bare lowercase username ('edith') gets its capital; labels with a colon or
+    a dash ('work-lumi:mn-26') stay as they are."""
+    who = (who or "").strip()
+    if who and who.islower() and re.fullmatch(r"[a-z]+", who):
+        return who.capitalize()
+    return who
+
+
+def plain_body(markdown: str, kind: str) -> str:
+    """An imported bullet entry's text as new entries store it: without its own leading "- " (MN-26 feedback, so
+    full=true reads look alike). A change-log entry keeps its heading and lines."""
+    if kind == "change":
+        return markdown
+    return re.sub(r"^[-*+][ \t]+", "", markdown, count=1)
+
+
 def _import_entry(tconn, book_id, kind, section_id, position, entry: W.Entry, section: W.Section, day, library_id,
-                  known, topic_ref) -> int:
+                  known, topic_ref, user_id: int | None = None) -> int:
     markdown, _ = _join(entry.lines)
     tail, tail_n = _join(entry.tail)
     refs = W.refs_in(markdown, known)
     if kind == "change":
         head = W.read_change_heading(entry.lines[0])
-        title, who, at, entry_day = head["title"], head["who"], head["at"], head["day"] or day
+        title, phrase, at, entry_day = head["title"], head["who"], head["at"], head["day"] or day
         entry_kind = "change"
     else:
         bullet = W.read_bullet(entry.lines)
-        title, who = bullet["title"], ""
+        title, phrase = bullet["title"], ""
         entry_day = day
-        _, at = W.first_time(markdown, entry_day)
+        at = W.entry_at(entry.lines[0], section.heading, entry_day)     # never a time out of the text itself
         if kind == "daily" and section.heading:
-            _, who = W.split_who(W.heading_text(section.heading))
+            _, phrase = W.split_who(W.heading_text(section.heading))
             refs = list(dict.fromkeys(([topic_ref] if topic_ref else []) + refs))
         entry_kind = "work"
-    by_edith = int("*(Edith)*" in markdown or who.strip().startswith("Edith"))
+    who, who_note = who_name(phrase)                                   # "Edith ran it, Lumi read …" -> Edith (+ phrase)
+    by_edith = int("*(Edith)*" in markdown or who == "Edith")
+    owner = user_id if who in ("Lumi", "Edith") else None              # Lumi's and Edith's work is the importer's
     entry_id = tconn.execute(
-        "INSERT INTO log_entries(kind, at, day, library_id, who, by_edith, via, title, body, tested)"
-        " VALUES (?, ?, ?, ?, ?, ?, 'import', ?, ?, ?)",
-        (entry_kind, at, entry_day, library_id, who[:200], by_edith, title[:500], markdown,
-         W.tested_in(markdown))).lastrowid
+        "INSERT INTO log_entries(kind, at, day, library_id, who, who_note, user_id, by_edith, via, title, body,"
+        " tested) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'import', ?, ?, ?)",
+        (entry_kind, at, entry_day, library_id, who[:200], who_note, owner, by_edith, title[:500],
+         plain_body(markdown, kind), W.tested_in(markdown))).lastrowid
     if kind == "change":
         tconn.execute("INSERT INTO log_changes(entry_id, book_id, status) VALUES (?, ?, ?)",
                       (entry_id, book_id, head["status"]))
@@ -408,7 +450,7 @@ def entries(tconn, *, library_id: int | None = None, library_ids: list[int] | No
         where.append("e.struck = 0")
     order = "DESC" if newest_first else "ASC"
     rows = tconn.execute(f"SELECT e.id FROM log_entries e WHERE {' AND '.join(where)}"
-                         f" ORDER BY coalesce(e.at, e.day || 'T') {order}, e.id {order} LIMIT ?",
+                         f" ORDER BY (e.at IS NULL), coalesce(e.at, e.day || 'T') {order}, e.id {order} LIMIT ?",
                          [*params, limit]).fetchall()
     return [entry(tconn, r["id"]) for r in rows]
 
@@ -744,6 +786,10 @@ def _clean_refs(refs) -> list[str]:
 def _clean_links(links) -> list[dict]:
     out = []
     for link in links or ():
+        if isinstance(link, bool):
+            raise StoreError("A link is a file ID, a commit, a URL, or {kind, target, label}.")
+        if isinstance(link, (int, float)):                       # links=[7526]: a file ID as a number
+            link = str(int(link))
         if isinstance(link, str):
             text = link.strip()
             if re.fullmatch(r"[0-9a-f]{7,40}", text):
@@ -754,6 +800,8 @@ def _clean_links(links) -> list[dict]:
                 link = {"kind": "url", "target": text}
             else:
                 link = {"kind": "other", "target": text}
+        if not isinstance(link, dict):
+            raise StoreError("A link is a file ID, a commit, a URL, or {kind, target, label}.")
         kind = link.get("kind") or "url"
         if kind not in ("commit", "file", "url", "ticket", "entry", "release", "other"):
             raise StoreError("A link's kind is one of: commit, file, url, ticket, entry, release, other.")
@@ -761,6 +809,25 @@ def _clean_links(links) -> list[dict]:
             raise StoreError("A link needs a target.")
         out.append({"kind": kind, "target": str(link["target"]).strip(), "label": link.get("label")})
     return out
+
+
+def _clean_at(value: str, day: str | None) -> str:
+    """A corrected time: 'YYYY-MM-DDTHH:MM[:SS]Z' (or with a space), or 'HH:MM[Z]' on the entry's own day."""
+    text = (value or "").strip().replace(" ", "T").rstrip("Z").rstrip("z")
+    m = re.fullmatch(r"(?:(\d{4}-\d{2}-\d{2})T)?(\d{1,2}):(\d{2})(?::(\d{2}))?", text)
+    if not m:
+        raise StoreError("at is a UTC time like 2026-12-01T19:05Z, or 19:05Z on the entry's own day.")
+    when_day = m.group(1) or day
+    if not when_day:
+        raise StoreError("This entry has no day, so give the full date: 2026-12-01T19:05Z.")
+    hour, minute = int(m.group(2)), int(m.group(3))
+    if hour > 23 or minute > 59:
+        raise StoreError("at's time isn't a real time of day.")
+    try:
+        date.fromisoformat(when_day)
+    except ValueError:
+        raise StoreError("at's date isn't a real date.") from None
+    return f"{when_day}T{hour:02d}:{minute:02d}:{m.group(4) or '00'}Z"
 
 
 def _tested(value: str | None) -> str | None:
@@ -793,7 +860,8 @@ def add_entry(tconn, *, title: str, text: str = "", library_id: int | None = Non
     title = (title or "").strip()
     if not title:
         raise StoreError("An entry needs a title (a few words: what was done).")
-    if not (who or "").strip():
+    who = nice_who(who)                                          # "edith" (a bare username) -> "Edith"
+    if not who:
         raise StoreError("An entry needs who wrote it (name=).")
     check_secrets(title, text, tested_note, *(change or {}).values() if change else ())
     refs = _clean_refs(refs)
@@ -866,6 +934,27 @@ def add_entry(tconn, *, title: str, text: str = "", library_id: int | None = Non
     return result
 
 
+def similar_entries(tconn, *, library_id: int | None, title: str, system: str | None = None,
+                    now: datetime | None = None) -> list[dict]:
+    """Entries already filed today on this side with the same title (case and spacing ignored), and for a change
+    the same system: a heads-up before filing a double (MN-26 feedback 7). Never stops anything."""
+    wanted = " ".join((title or "").lower().split())
+    if not wanted:
+        return []
+    day = today(tconn, library_id, now)
+    rows = tconn.execute("SELECT id, title, kind FROM log_entries WHERE day = ? AND library_id IS ? AND struck = 0",
+                         (day, library_id)).fetchall()
+    found = [dict(r) for r in rows if " ".join((r["title"] or "").lower().split()) == wanted]
+    if system and found:
+        try:
+            book_id = find_book(tconn, system, kind="change", library_id=library_id)["id"]
+        except StoreError:
+            return found
+        same = {r[0] for r in tconn.execute("SELECT entry_id FROM log_changes WHERE book_id = ?", (book_id,))}
+        found = [e for e in found if e["id"] in same]
+    return found
+
+
 def status_words_short(found: dict) -> str:
     change = found.get("change")
     return f"{W.status_words(change['status'])} " if change and change.get("status") else ""
@@ -886,9 +975,11 @@ def _empty_made_sections(tconn, entry_id: int) -> list[int]:
 def update_entry(tconn, entry_id: int, *, who: str, user_id: int | None = None, via: str = "tool",
                  add_text: str | None = None, tested: str | None = None, tested_note: str | None = None,
                  status: str | None = None, title: str | None = None, text: str | None = None,
-                 strike: str | None = None, revision: int | None = None, link=None, refs=None) -> dict:
+                 strike: str | None = None, revision: int | None = None, link=None, refs=None,
+                 at: str | None = None) -> dict:
     """One change to an entry, in every book it's in: add a line, set tested, flip a change's status, correct the
-    title/text (carries `revision`; a newer one is Stale), strike it with a reason, add a link, set its refs."""
+    title/text (carries `revision`; a newer one is Stale), strike it with a reason, add a link, set its refs,
+    correct its time (`at`: 'YYYY-MM-DDTHH:MMZ', or 'HH:MMZ' on the entry's own day; MN-26 feedback)."""
     check_secrets(add_text, tested_note, title, text, strike)
     with _WRITE, db.transaction(tconn):
         before = _snapshot(tconn, entry_id)
@@ -949,8 +1040,13 @@ def update_entry(tconn, entry_id: int, *, who: str, user_id: int | None = None, 
             _append_to_typed(tconn, entry_id, f"~~Struck~~ *({stamp_text}, {who})*: {reason}")
             ops.append("strike")
             said.append(f"struck: {reason}")
+        if at is not None:
+            new_at = _clean_at(at, row["day"])
+            tconn.execute("UPDATE log_entries SET at = ? WHERE id = ?", (new_at, entry_id))
+            ops.append("at")
+            said.append(f"time: {row['at'] or 'none'} → {new_at}")
         if link:
-            for item in _clean_links([link] if isinstance(link, (str, dict)) else link):
+            for item in _clean_links([link] if isinstance(link, (str, dict, int, float)) else link):
                 tconn.execute("INSERT INTO log_links(entry_id, kind, target, label) VALUES (?, ?, ?, ?)",
                               (entry_id, item["kind"], item["target"], item["label"]))
             ops.append("link")
@@ -962,7 +1058,8 @@ def update_entry(tconn, entry_id: int, *, who: str, user_id: int | None = None, 
             ops.append("refs")
             said.append("refs: " + ", ".join(_clean_refs(refs)))
         if not ops:
-            raise StoreError("Nothing to change: give add_text, tested, status, title/text, strike, link or refs.")
+            raise StoreError("Nothing to change: give add_text, tested, status, title/text, strike, link, refs"
+                             " or at.")
         tconn.execute("UPDATE log_entries SET revision = revision + 1, updated_at = ? WHERE id = ?",
                       (now_utc(), entry_id))
         touched = _redraw(tconn, entry_id)

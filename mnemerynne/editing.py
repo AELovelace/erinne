@@ -152,7 +152,8 @@ def _worklog_lock(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row
     extra = " (Adding text at the very end of a day's log, without changing anything above it, files it as a new " \
             "entry.)" if kind == "daily" else ""
     raise EditForbidden(f"“{row['display_name']}” is a live work log. Add to it on the Logs page or with the log "
-                        f"tools ({tools}), not as text.{extra}")
+                        f"tools ({tools}), not as text.{extra} Don't see those tools? Reconnect the Mnemerynne "
+                        f"connector (/mcp) so the session picks them up.")
 
 
 def _tasklist_lock(conn: sqlite3.Connection, row: sqlite3.Row, tasklist_write: bool) -> None:
@@ -161,7 +162,8 @@ def _tasklist_lock(conn: sqlite3.Connection, row: sqlite3.Row, tasklist_write: b
     if tasklist_write or not is_live_tasklist(conn, row["id"]):
         return
     raise EditForbidden(f"“{row['display_name']}” is a live task list. Change it on the Tasklists page, or with the "
-                        f"task tools (get_task, add_step, tick_task, update_task, add_task), not as text.")
+                        f"task tools (get_task, add_step, tick_task, update_task, add_task), not as text. Don't see those "
+                        f"tools? Reconnect the Mnemerynne connector (/mcp) so the session picks them up.")
 
 
 def _office_lock(conn: sqlite3.Connection, row: sqlite3.Row, via: str) -> None:

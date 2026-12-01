@@ -42,11 +42,19 @@ _CHANGE_ENTRY = re.compile(r"^###[ \t]")
 _BULLET_ENTRY = re.compile(r"^[-*+][ \t]")
 _DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 _TIME = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})(?::(\d{2}))?Z")
+_HEAD_RANGE = re.compile(r"(?<![\d:])(\d{1,2}):(\d{2})[–-]\d{1,2}:\d{2}Z")         # "15:40–16:05Z": its start
 _REF = re.compile(r"(?<![A-Za-z0-9-])([A-Z][A-Z0-9]{0,4})-(\d{1,3}[a-z]?)(?![A-Za-z0-9])")
 _LEAD_TITLE = re.compile(r"^[-*+][ \t]+\*\*(?P<title>.+?)\*\*")
 _TESTED_YES = re.compile(r"\*\*Tested\b|(?<![Nn]ot )\bTested:", re.I)
-_TESTED_NO = re.compile(r"\bnot (?:yet )?tested\b|\buntested\b", re.I)
+_TESTED_NO = re.compile(r"\bnot (?:yet )?tested\b|\buntested\b|\bnot (?:yet )?checked\b", re.I)
 _TESTED_PART = re.compile(r"\bpartly tested\b|\bpartially tested\b", re.I)
+# A bullet that starts with its time: "- **22:33Z** did X", "- 19:23–19:33Z: did X", "- **~19:05Z:** did X".
+_LEAD_TIME = re.compile(r"^[-*+][ \t]+(?:\*\*)?~?(?P<h>\d{1,2}):(?P<m>\d{2})(?:[–-]\d{1,2}:\d{2})?Z:?(?:\*\*)?:?[ \t]*")
+# Bullets that only add to the entry above them (MN-26 feedback): "- **Tested:** …", "- **Next:** …", "- Details: …".
+_FOLLOW_ON = ("tested", "not tested", "partly tested", "untested", "not checked", "checked", "next", "details",
+              "steps", "steps taken", "files", "why", "undo", "result", "results", "note", "notes", "waiting",
+              "left", "still to do", "links", "commit", "commits", "how", "where", "testing")
+_FOLLOW_ON_LEAD = re.compile(r"^[-*+][ \t]+(?:\*\*(?P<bold>[^*]+?)\*\*|(?P<plain>[A-Za-z][A-Za-z ]{1,20}):)")
 _NO_ENTRIES = re.compile(r"^_\(no [^)]*\)_[ \t]*$")                     # "_(no changes recorded since ...)_"
 
 
@@ -122,8 +130,14 @@ def parse(text: str, kind: str) -> LogDoc:
             sections.append(Section(heading=line))
             current = None
         elif kind != "change" and _BULLET_ENTRY.match(line):
-            current = Entry(lines=[line])
-            sections[-1].entries.append(current)
+            if current is not None and current in sections[-1].entries and is_follow_on(line) \
+                    and all(not t.strip() for t in current.tail):
+                current.lines.extend(current.tail)                # blank lines between them become its own lines
+                current.tail = []
+                current.lines.append(line)                        # "- **Tested:** …" adds to the entry above
+            else:
+                current = Entry(lines=[line])
+                sections[-1].entries.append(current)
             i += 1
             inner_fence = False
             while i < len(lines):                                # its own lines: indented, or blanks leading to more
@@ -222,6 +236,39 @@ def refs_in(text: str, prefixes: set[str] | None = None) -> list[str]:
     return found
 
 
+def is_follow_on(line: str) -> bool:
+    """Is this bullet a follow-on line of the entry above ("- **Tested:** …", "- Next: …"), not an entry itself?"""
+    m = _FOLLOW_ON_LEAD.match(line)
+    if not m:
+        return False
+    label = (m.group("bold") or m.group("plain") or "").strip().rstrip(":.").strip().lower()
+    return label in _FOLLOW_ON
+
+
+def lead_time(line: str) -> tuple[str, str] | None:
+    """A bullet's own leading time ('- **22:33Z** did X' -> ('22', '33')), else None."""
+    m = _LEAD_TIME.match(line or "")
+    return (m.group("h"), m.group("m")) if m else None
+
+
+def entry_at(first_line: str, heading: str | None, day: str | None) -> str | None:
+    """When an imported bullet entry happened: its own leading time, else the time in its daily topic heading
+    ('### MN-25: … (Lumi, 15:40–16:05Z)' -> 15:40), on `day`. Never a time or date from the text itself: IDs like
+    "…-20250531-…" and "10/16 … 16:00Z poll" aren't when the work was done (MN-26 feedback)."""
+    if not day:
+        return None
+    own = lead_time(first_line)
+    if own:
+        return f"{day}T{int(own[0]):02d}:{own[1]}:00Z"
+    if heading and heading_level(heading) == 3:                # only a daily topic heading carries the entry's time
+        text = heading_text(heading)
+        tail = text.rsplit("(", 1)[-1] if "(" in text else text      # the closing (who, time) part
+        t = _HEAD_RANGE.search(tail) or _TIME.search(tail)
+        if t:
+            return f"{day}T{int(t.group(1)):02d}:{t.group(2)}:00Z"
+    return None
+
+
 def tested_in(text: str) -> str | None:
     """What the text says about testing: yes / partly / no, or None when it doesn't say."""
     if _TESTED_PART.search(text):
@@ -285,6 +332,9 @@ def read_change_heading(line: str) -> dict:
 def read_bullet(lines: list[str]) -> dict:
     """A bullet entry -> {title, text}: the bold lead (**Title (MN-26)**) when it has one, else its first words."""
     first = lines[0] if lines else ""
+    timed = _LEAD_TIME.match(first)
+    if timed:                                                  # "- **22:33Z** did X": the title is "did X"
+        first = "- " + first[timed.end():]
     m = _LEAD_TITLE.match(first)
     if m:
         title = m.group("title").rstrip(":").strip()
