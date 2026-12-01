@@ -38,7 +38,17 @@ list with a task picked such as `/tasklists#list/3/W-58`.
   see that folder sees the list.
 - **Filters:** click colours to show only those, pick a criticality, type an owner, press **⏸️ Waiting** for tasks
   waiting on someone, or type in **Search tasks**. They work in a list and in All open.
-- **List ▾** (next to the breadcrumb, in a list): **Overview and health**, **Edit as text (Source)** and **Export**.
+- **List ▾** (next to the breadcrumb, in a list): **Overview and health**, **Rename…**, **Edit as text (Source)** and
+  **Export**.
+
+## Renaming a list
+
+**List ▾ → Rename…** changes a list's title (on lists you may change). The `# ` heading at the top of its text
+changes with it: when the heading holds the old title, only that part is swapped (`# 000 - WORK TASKLIST (master)`
+becomes `# WORK TASKLIST (master)`); any other heading becomes the new title. Tick **Rename its live file to match**
+to rename the list's file in Files to `<title>.mtl.md` as well; its file ID stays the same, so links and prompts that
+open it by ID keep working. A title can't have `/` or `\` in it. The rename shows in the list's history but can't be
+undone there: rename it back instead. Agents use the connector's `rename_tasklist` tool.
 
 ## Today's hit list
 

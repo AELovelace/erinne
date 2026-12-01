@@ -43,6 +43,7 @@
         <button type="button" class="tool" id="tl-list-menu-btn" aria-haspopup="menu" aria-expanded="false">List ▾</button>
         <div class="menu tl-list-menu" id="tl-list-menu" role="menu" hidden>
           <button type="button" role="menuitem" data-act="overview">Overview and health</button>
+          <button type="button" role="menuitem" data-act="rename">Rename…</button>
           <button type="button" role="menuitem" data-act="source">Edit as text (Source)</button>
           <button type="button" role="menuitem" data-act="export">Export (.mtl.md)</button>
         </div>
@@ -83,6 +84,17 @@
       <p class="small error" id="tl-nl-error" role="alert" hidden></p>
       <div class="tl-nl-actions"><button type="submit">Create</button>
         <button type="button" class="link" id="tl-nl-cancel">Cancel</button></div>
+    </form>
+
+    {#- List ▾ → Rename (PATCH /api/tasklists/{id}): the title and its "# " heading; optionally its live file. -#}
+    <form class="tl-new-list tl-rename-list" id="tl-rename-list" autocomplete="off" hidden>
+      <h2>Rename list</h2>
+      <label>Title <input id="tl-rn-title" maxlength="120" required></label>
+      <label class="check" id="tl-rn-file-wrap"><input type="checkbox" id="tl-rn-file"> Rename its live file to match
+        <span class="small muted" id="tl-rn-file-name"></span></label>
+      <p class="small error" id="tl-rn-error" role="alert" hidden></p>
+      <div class="tl-nl-actions"><button type="submit">Rename</button>
+        <button type="button" class="link" id="tl-rn-cancel">Cancel</button></div>
     </form>
 
     <div class="fm-list tl-list" id="tl-list" tabindex="0" role="listbox" aria-label="Tasks"></div>

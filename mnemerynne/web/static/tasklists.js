@@ -1396,7 +1396,7 @@
                 el("span", "tl-event-who small", ev.who + (ev.via ? " (" + ev.via + ")" : "")),
                 el("span", "tl-event-summary", ev.summary || ev.op));
       if (ev.undone_by) li.append(chip("undone", "tl-undone-chip"));
-      else if (can && ev.op !== "undo" && ev.op !== "import") {
+      else if (can && ev.op !== "undo" && ev.op !== "import" && ev.op !== "rename") {
         const undo = el("button", "link small", "Undo");
         undo.type = "button";
         undo.setAttribute("aria-label", "Undo: " + (ev.summary || ev.op));
@@ -1842,6 +1842,7 @@
     closeListMenu();
     if (!state.listId) return;
     if (act === "overview") selectNone();
+    else if (act === "rename") renameOpen(true);
     else if (act === "source") location.hash = "list/" + state.listId + "/source";
     else if (act === "export") {
       const d = state.data.get(state.listId) || listMeta(state.listId) || { title: "list" };
@@ -1852,7 +1853,47 @@
       a.click();
       a.remove();
     }
-  }                                                                         // Overview / Source / Export
+  }                                                                         // Overview / Rename / Source / Export
+
+  function renameOpen(show) {
+    const form = $("tl-rename-list");
+    $("tl-rn-error").hidden = true;
+    if (show && !canChange(state.listId)) { toast("You can see this list but not change it.", true); show = false; }
+    form.hidden = !show;
+    if (!show) return;
+    const d = state.data.get(state.listId) || listMeta(state.listId) || { title: "" };
+    const meta = listMeta(state.listId) || {};
+    $("tl-rn-title").value = d.title || "";
+    $("tl-rn-file").checked = false;
+    $("tl-rn-file-wrap").hidden = !meta.file_id;                            // no live file: nothing to rename there
+    renameFileHint();
+    $("tl-rn-title").focus();
+    $("tl-rn-title").select();
+  }                                                                         // show / hide the Rename form
+
+  function renameFileHint() {
+    const t = $("tl-rn-title").value.trim().replace(/\s+/g, " ");
+    $("tl-rn-file-name").textContent = t ? "(" + t + ".mtl.md)" : "";
+  }                                                                         // what the file would be called
+
+  async function renameList(e) {
+    e.preventDefault();
+    const err = $("tl-rn-error");
+    err.hidden = true;
+    const id = state.listId;
+    const title = $("tl-rn-title").value.trim();
+    function refuse(msg) { err.textContent = msg; err.hidden = false; }
+    if (!title) return refuse("Give the list a title.");
+    if (/[\\/]/.test(title)) return refuse("A list's title can't have / or \\ in it.");   // it may become a file name
+    try {
+      const res = await call("PATCH", "/api/tasklists/" + id, { title: title, rename_file: $("tl-rn-file").checked });
+      renameOpen(false);
+      toast("Renamed: " + res.title + (res.file_name ? " (file: " + res.file_name + ")" : ""));
+      await Promise.all([loadLists(), loadList(id)]);
+      renderAll();
+      if (!state.sel) renderDetails(true);                                  // the overview shows the title and heading too
+    } catch (ex) { refuse(ex.message); }
+  }                                                                         // renameList(): PATCH /api/tasklists/{id}, then redraw
 
   // -------------------------------------------------------------- polling
   async function poll() {
@@ -1929,6 +1970,10 @@
     if (b) listMenuAct(b.dataset.act);
   });
   $("tl-list-menu").addEventListener("keydown", function (e) { if (e.key === "Escape") { closeListMenu(); $("tl-list-menu-btn").focus(); } });
+  $("tl-rename-list").addEventListener("submit", renameList);
+  $("tl-rn-cancel").addEventListener("click", function () { renameOpen(false); });
+  $("tl-rn-title").addEventListener("input", renameFileHint);
+  $("tl-rename-list").addEventListener("keydown", function (e) { if (e.key === "Escape") renameOpen(false); });
   $("tl-source-back").addEventListener("click", function () { location.hash = "list/" + state.sourceListId; });
   $("tl-source-save").addEventListener("click", saveSource);
   $("tl-leave-save").addEventListener("click", function () { leaveDecided("save"); });

@@ -211,7 +211,7 @@ def test_mcp_endpoint_end_to_end(mcp_client, conn, world):
     init = _initialize(mcp_client, token)
     assert init.status_code == 200, init.text
     assert init.json()["result"]["serverInfo"]["name"] == "mnemerynne"
-    assert init.json()["result"]["serverInfo"]["version"] == mcp_server.MCP_VERSION == "1.12.0"
+    assert init.json()["result"]["serverInfo"]["version"] == mcp_server.MCP_VERSION == "1.13.0"
 
     listed = _rpc(mcp_client, token, "tools/list").json()["result"]["tools"]
     edits = {"edit_text", "edit_document", "edit_spreadsheet", "create_file", "create_folder", "rename_item",
@@ -220,7 +220,7 @@ def test_mcp_endpoint_end_to_end(mcp_client, conn, world):
              "draft_reply", "draft_mail", "run_automation", "report_automation_run", "cancel_automation_run",
              "write_scratchpad", "claim_note", "resolve_note",
              "add_task", "update_task", "add_step", "tick_task", "reopen_task", "claim_task",
-             "add_to_hit_list", "update_hit_list", "create_tasklist", "import_tasklist",
+             "add_to_hit_list", "update_hit_list", "create_tasklist", "import_tasklist", "rename_tasklist",
              "log_entry", "log_change", "update_log_entry", "create_log", "import_log"}
     assert {t["name"] for t in listed} == {"about", "search_documents", "read_passage", "list_libraries", "browse_folder",
                                            "find_files", "view_page", "open_file", "list_versions",

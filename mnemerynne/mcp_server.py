@@ -72,7 +72,8 @@ log = logging.getLogger("mnemerynne.mcp")
 # 1.12.0: work logs (docs/plans/worklogs.md, MN-26): log_entry, log_change, update_log_entry, get_log,
 #        find_log_entries, create_log, import_log; entries in tasks.db, the logs' files drawn from them; get_task
 #        shows a task's last log entries.
-MCP_VERSION = "1.12.0"
+# 1.13.0: rename_tasklist renames a live list (its title and heading; rename_file renames its file to match).
+MCP_VERSION = "1.13.0"
 
 PAGE_WIDTH_PX = 1200     # rendered page width: small print stays legible, JPEG stays ~100-300 KB
 PAGE_MAX_PX = 2000       # cap on either side, for unusually long or wide pages
@@ -174,6 +175,7 @@ Task lists (tasks.db; Mnemerynne's Tasklists page):
   a live system. Changing an item someone else has claimed records it for them; a tick, recolour or retitle
   then needs `override` with a reason.
 - Never edit a task list's file with edit_text; use these tools. export_tasklist gives a list's .mtl.md text.
+- Rename a list with rename_tasklist (rename_file=true renames its file to match; same file ID).
 - New lists: create_tasklist (title, prefix, place). A Markdown list file made some other way isn't live until
   import_tasklist(file_id) makes it so (same ID; try dry_run first).
 - The person's hit list (the day's plan): get_hit_list, add_to_hit_list (put the task IDs in the text),
@@ -1663,6 +1665,41 @@ class Tools:
             out["note"] = "Live now: change it with the task tools; its file can't be edited as text any more."
         return out, [file_id]
 
+    def rename_tasklist(self, conn, caller: Caller, list_id: int, title: str, rename_file: bool = False,
+                        name: str | None = None) -> tuple[dict, list[int]]:
+        """Rename a live list: its title and the "# " heading in its file; `rename_file` also renames the file to
+        "<title>.mtl.md" (same file ID)."""
+        if self.propose:
+            raise ToolError("Lists can't be renamed in chat proposals; the person renames them on the Tasklists page.")
+        with db.lend(conn, tasklists_store.FEATURE, "task_lists") as t:
+            lst = {r["id"]: r for r in self._task_lists(conn, caller, t)}.get(list_id)
+            if lst is None:
+                raise Refused("There's no such list you can see; list_tasklists shows them.", "not_found")
+            self._task_writer(conn, caller, lst)
+            try:
+                title = tasklists_store.clean_list_title(title)
+            except tasklists_store.StoreError as exc:
+                raise self._task_refused(exc) from None
+            file_name = None
+            if rename_file and lst["file_id"] is not None:          # the file first: a taken name changes nothing
+                want = f"{title}.mtl.md"
+                row = conn.execute("SELECT display_name FROM files WHERE id = ? AND deleted_at IS NULL",
+                                   (lst["file_id"],)).fetchone()
+                if row is not None and row["display_name"] != want:
+                    file_name = editing.rename_item(conn, caller, fs.Item("file", lst["file_id"]), want, via=self.mode)
+            who, _ = self._task_who(conn, caller, name, None)
+            try:
+                out = tasklists_store.rename_list(t, list_id, title, who=who, user_id=caller.user_id, via="tool")
+            except tasklists_store.StoreError as exc:
+                raise self._task_refused(exc) from None
+            tasklists_files.write_quietly(conn, self.settings, t, list_id, actor_id=caller.user_id, via="claude",
+                                          summary=f"list renamed ({who})")
+        out = {k: v for k, v in out.items() if k != "revision"}
+        out["file_id"] = lst["file_id"]
+        if file_name:
+            out["file_name"] = file_name
+        return out, [lst["file_id"]] if lst["file_id"] is not None else []
+
     # ------------------------------------------------------------- work logs
     # docs/plans/worklogs.md (MN-26): every piece of work is one log entry in tasks.db, filed by one call in the
     # day's daily log, its apps' work logs and (for a change) the system's change log; the logs' files are drawn
@@ -2938,6 +2975,15 @@ def build_server(settings: Settings, get_embedder: Callable[[], Any],
         `folder` as in create_file; default the person's Agents folder). Then add items with add_task."""
         return await call(ctx, "create_tasklist", {"title": title, "prefix": prefix, "library": library,
                                                    "folder": folder}, tools.create_tasklist)
+
+    @server.tool(annotations=_EDITS)
+    async def rename_tasklist(ctx: Context, list_id: int, title: str, rename_file: bool = False,
+                              name: str | None = None) -> dict:
+        """Rename a live task list (list_tasklists gives its id): its title on the Tasklists page and the "# "
+        heading in its file. `rename_file` also renames its live file to "<title>.mtl.md" (the file ID stays).
+        Pass `name` with the name you go by in stamps."""
+        return await call(ctx, "rename_tasklist", {"list_id": list_id, "title": title, "rename_file": rename_file,
+                                                   "name": name}, tools.rename_tasklist)
 
     @server.tool(annotations=_EDITS)
     async def import_tasklist(ctx: Context, file_id: int, dry_run: bool = False) -> dict:

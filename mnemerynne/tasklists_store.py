@@ -526,6 +526,8 @@ def undo(tconn, event_id: int, *, who: str, user_id: int | None = None) -> dict:
     first). A new item that is undone is removed."""
     with _WRITE, db.transaction(tconn):
         ev = tconn.execute("SELECT * FROM task_events WHERE id = ?", (event_id,)).fetchone()
+        if ev is not None and ev["op"] == "rename":       # a list-level change, not an item's
+            raise StoreError("A list's rename can't be undone; rename it back instead.")
         if ev is None or ev["item_ref"] is None:
             raise NotFound("There's no such change to undo.")
         if ev["undone_by"] is not None:
@@ -777,6 +779,63 @@ def move_item(tconn, list_id: int, ref: str, section_id: int, position: int, *, 
         after = item_row(tconn, list_id, ref)
         _event(tconn, list_id, ref, who, user_id, via, "move", summary, row["markdown"], after["markdown"])
         return item_dict(after)
+
+
+_H1 = re.compile(r"^#[ \t]+\S")                  # a "# Title" line (one #: the list's own heading)
+MAX_LIST_TITLE = 120
+
+
+def clean_list_title(title: str) -> str:
+    """A list title as it is stored: one line, spaces squeezed, no slashes (it may become a file name)."""
+    title = " ".join((title or "").split())
+    if not title:
+        raise StoreError("Give the list a title.")
+    if any(ch in title for ch in "/\\"):
+        raise StoreError("A list's title can't have / or \\ in it.")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in title):   # control characters (they'd break the heading line)
+        raise StoreError("A list's title can't have control characters in it.")
+    if len(title) > MAX_LIST_TITLE:
+        raise StoreError(f"A list's title is at most {MAX_LIST_TITLE} characters.")
+    return title
+
+
+def rename_list(tconn, list_id: int, title: str, *, who: str, user_id: int | None = None, via: str = "page") -> dict:
+    """Rename a list: its stored title and the "# " heading in its header (the first section's text), so export()
+    shows the new name too. A heading that holds the old title keeps what's around it (the old title is swapped
+    for the new one); any other heading becomes the new title. One list-level event ("renamed: old → new"); the list's revision goes up. Returns
+    {"id", "title", "old_title", "revision", "heading_changed"}. Undo refuses it: rename it back instead."""
+    title = clean_list_title(title)
+    with _WRITE, db.transaction(tconn):
+        lst = get_list(tconn, list_id)
+        old = lst["title"]
+        header = tconn.execute("SELECT id, pre, pre_lines FROM task_sections WHERE list_id = ? AND position = 0",
+                               (list_id,)).fetchone()
+        heading_changed = False
+        if header is not None and header["pre_lines"]:
+            lines = _lines(header["pre"], header["pre_lines"])
+            for n, line in enumerate(lines):
+                if _H1.match(line):                            # the first "# " line is the list's heading
+                    end = "\r" if line.endswith("\r") else ""  # keep a CRLF list's line ends as they are
+                    text = line[1:].rstrip("\r").strip()
+                    if old and old in text:                    # "# 000 - WORK TASKLIST (master)": keep what's around it
+                        new_line = f"# {text.replace(old, title, 1)}{end}"
+                    else:
+                        new_line = f"# {title}{end}"
+                    if new_line != line:
+                        lines[n] = new_line
+                        pre, pre_n = _join(lines)
+                        tconn.execute("UPDATE task_sections SET pre = ?, pre_lines = ? WHERE id = ?",
+                                      (pre, pre_n, header["id"]))
+                        heading_changed = True
+                    break
+        if title == old and not heading_changed:
+            return {"id": list_id, "title": title, "old_title": old, "revision": lst["revision"],
+                    "heading_changed": False}
+        tconn.execute("UPDATE task_lists SET title = ? WHERE id = ?", (title, list_id))
+        _event(tconn, list_id, None, who, user_id, via, "rename", f"renamed: {old} → {title}", old, title)
+        revision = get_list(tconn, list_id)["revision"]
+        return {"id": list_id, "title": title, "old_title": old, "revision": revision,
+                "heading_changed": heading_changed}
 
 
 def new_list_text(title: str, prefix: str, timezone_name: str = "America/Los_Angeles") -> str:

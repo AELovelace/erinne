@@ -246,3 +246,37 @@ def test_items_without_a_ticket_for_the_manual_audit(tconn):
     missing = {h["ref"] for h in S.health(tconn, list_id) if h["kind"] == "no_ticket"}
     assert "W-58" not in missing and "W-57" in missing
     assert "W-58" not in [r["ref"] for r in S.open_items(tconn, [list_id], no_ticket=True)]
+
+
+def test_rename_list_title_heading_event_and_no_undo(tconn):
+    list_id = S.import_text(tconn, WORK, title="000 - WORK TASKLIST")
+    before = S.get_list(tconn, list_id)["revision"]
+    out = S.rename_list(tconn, list_id, "  WORK   TASKLIST ", who="Lumi", via="tool")
+    assert out["title"] == "WORK TASKLIST" and out["old_title"] == "000 - WORK TASKLIST" and out["heading_changed"]
+    assert out["revision"] == before + 1 and S.get_list(tconn, list_id)["title"] == "WORK TASKLIST"
+    text = S.export(tconn, list_id)
+    assert "# WORK TASKLIST (master)\n" in text and "000 - WORK" not in text     # what's around the title stays
+    assert text == WORK.replace("# 000 - WORK TASKLIST (master)", "# WORK TASKLIST (master)")
+    ev = S.events(tconn, list_id)[0]
+    assert (ev["item_ref"], ev["op"], ev["who"], ev["via"]) == (None, "rename", "Lumi", "tool")
+    assert ev["summary"] == "renamed: 000 - WORK TASKLIST → WORK TASKLIST"
+    with pytest.raises(S.StoreError, match="rename it back"):
+        S.undo(tconn, ev["id"], who="Edith")
+    assert S.rename_list(tconn, list_id, "WORK TASKLIST", who="Lumi")["revision"] == out["revision"]   # no change
+    S.rename_list(tconn, list_id, "Work", who="Lumi")
+    assert "# WORK TASKLIST (master)" not in S.export(tconn, list_id) and "# Work (master)\n" in S.export(tconn, list_id)
+    for bad in ("", "a/b", "a\\b", "a\x08b", "x" * 121):
+        with pytest.raises(S.StoreError):
+            S.rename_list(tconn, list_id, bad, who="Lumi")
+    with pytest.raises(S.NotFound):
+        S.rename_list(tconn, 9999, "Nope", who="Lumi")
+
+
+def test_rename_list_other_heading_or_none(tconn):
+    other = S.import_text(tconn, "# Something else\n\n## 🔴 Today\n\n- 🟥 **Q-1 One.**\n", title="Q list")
+    S.rename_list(tconn, other, "Queue", who="Lumi")
+    assert S.export(tconn, other).startswith("# Queue\n")
+    bare = S.import_text(tconn, "## 🔴 Today\n\n- 🟥 **Z-1 One.**\n", title="Z")
+    out = S.rename_list(tconn, bare, "Zed", who="Lumi")
+    assert out["heading_changed"] is False and S.get_list(tconn, bare)["title"] == "Zed"
+    assert S.export(tconn, bare) == "## 🔴 Today\n\n- 🟥 **Z-1 One.**\n"

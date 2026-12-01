@@ -264,3 +264,38 @@ def test_health_new_list_and_undo_item(app_client, world, conn):
     events = app_client.get(f"{base}/events", params={"ref": "W-58"}).json()["events"]
     undone = app_client.post(f"{base}/events/{events[0]['id']}/undo").json()
     assert undone["item"]["board"] is None and "html" in undone["item"] and "claimed_by" in undone["item"]
+
+
+def test_rename_a_list(app_client, world, conn, settings):
+    _login(app_client, "alice")
+    base = f"/api/tasklists/{world['work']}"
+    r = app_client.patch(base, json={"title": "Work list", "rename_file": True})     # no live file: title only
+    assert r.status_code == 200 and r.json()["title"] == "Work list" and r.json()["file_name"] is None
+    assert app_client.get(base).json()["title"] == "Work list"
+    assert "# Work list" in app_client.get(f"{base}/export").text
+    assert app_client.get(f"{base}/events").json()["events"][0]["op"] == "rename"
+    assert app_client.patch(base, json={"title": "a/b"}).status_code == 400
+    assert app_client.patch(base, json={"title": ""}).status_code == 422
+    assert app_client.patch(f"/api/tasklists/{world['ops']}", json={"title": "Mine"}).status_code == 403   # read-only
+    assert app_client.patch(f"/api/tasklists/{world['secret']}", json={"title": "Mine"}).status_code == 404
+
+    # bob renames his own live list and its file: same file ID, new name, the file's text written through
+    _login(app_client, "bob")
+    t = S.connection(settings.db_path)
+    try:
+        file_id = S.get_list(t, world["secret"])["file_id"]
+    finally:
+        t.close()
+    r = app_client.patch(f"/api/tasklists/{world['secret']}", json={"title": "Bob's list", "rename_file": True})
+    assert r.status_code == 200 and r.json()["file_name"] == "Bob's list.mtl.md"
+    assert conn.execute("SELECT display_name FROM files WHERE id = ?", (file_id,)).fetchone()[0] == "Bob's list.mtl.md"
+    assert app_client.patch(f"/api/tasklists/{world['secret']}",
+                            json={"title": "Bob's list", "rename_file": True}).json()["file_name"] is None   # already so
+
+
+def test_page_has_a_rename_action(app_client):
+    _login(app_client, "alice")
+    html = app_client.get("/tasklists").text
+    assert 'data-act="rename"' in html and 'id="tl-rename-list"' in html
+    js = app_client.get("/static/tasklists.js").text
+    assert 'call("PATCH", "/api/tasklists/" + id' in js

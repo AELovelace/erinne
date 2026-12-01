@@ -305,6 +305,10 @@
       "description": "Make a Markdown list file a live task list"
     },
     {
+      "name": "rename_tasklist",
+      "description": "Rename a live task list (and its file, if asked)"
+    },
+    {
       "name": "log_entry",
       "description": "Log a piece of work in the day's log, app logs and tasks at once"
     },

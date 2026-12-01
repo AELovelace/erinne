@@ -321,6 +321,49 @@ def move(list_id: int, ref: str, body: MoveBody, user=Depends(api_user), conn=De
         t, list_id, ref, body.section_id, body.position, who=_who(user), user_id=user["id"], override=body.override))
 
 
+class RenameListBody(BaseModel):
+    title: str = Field(..., min_length=1, max_length=S.MAX_LIST_TITLE)
+    rename_file: bool = False                           # also rename its live file to "<title>.mtl.md"
+
+
+def rename_list_file(conn, user_id: int, file_id: int | None, title: str) -> str | None:
+    """Rename a list's live file to "<title>.mtl.md" (Files' own rename, so its permissions and the share's disk
+    name follow). Returns the new name, or None when there's no file or it already has that name."""
+    if file_id is None:
+        return None
+    name = f"{title}.mtl.md"
+    row = conn.execute("SELECT display_name FROM files WHERE id = ? AND deleted_at IS NULL", (file_id,)).fetchone()
+    if row is None or row["display_name"] == name:
+        return None
+    return fs.rename(conn, fs.Access.of(conn, user_id), fs.Item("file", file_id), name)
+
+
+@router.patch("/api/tasklists/{list_id}")
+def rename_list(list_id: int, body: RenameListBody, user=Depends(api_user), conn=Depends(get_db),
+                settings=Depends(get_settings)):
+    """Rename a list (its title and the "# " heading in its file); `rename_file` renames its live file too.
+    The file goes first, so a name that's taken there changes nothing."""
+    try:
+        title = S.clean_list_title(body.title)
+    except S.StoreError as exc:
+        raise _refuse(exc) from None
+    with _tasks(conn) as t:
+        row = _list_for(conn, t, user["id"], list_id, write=True)
+        file_name = None
+        if body.rename_file:
+            try:
+                file_name = rename_list_file(conn, user["id"], row["file_id"], title)
+            except fs.FsError as exc:
+                raise HTTPException(getattr(exc, "status", 409), str(exc)) from None
+        try:
+            out = S.rename_list(t, list_id, title, who=_who(user), user_id=user["id"])
+        except S.StoreError as exc:
+            raise _refuse(exc) from None
+        tasklists_files.write_quietly(conn, settings, t, list_id, actor_id=user["id"],
+                                      summary=f"list renamed ({_who(user)})")
+        return {**out, "file_name": file_name}
+
+
 @router.get("/api/tasklists/{list_id}/health")
 def list_health(list_id: int, user=Depends(api_user), conn=Depends(get_db)):
     with _tasks(conn) as t:

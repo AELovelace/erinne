@@ -130,3 +130,26 @@ def test_lumis_make_and_import_lists(conn, setup, settings):
     broken = tools.create_file(conn, me, "dup.md", content="- 🟥 **X-1 A.**\n- 🟧 **X-1 B.**\n")[0]
     with pytest.raises(Refused, match="used twice"):
         tools.import_tasklist(conn, me, broken["file_id"])
+
+
+def test_rename_tasklist(conn, setup):
+    tools, me = setup["tools"], _caller(conn, setup["alice"])
+    made = tools.create_tasklist(conn, me, "000 - MAILWATCH MASTER TASKLIST", "MW")[0]
+    out, touched = tools.rename_tasklist(conn, me, made["list_id"], "MAILWATCH MASTER TASKLIST", rename_file=True,
+                                         name="Lumi")
+    assert out["title"] == "MAILWATCH MASTER TASKLIST" and out["old_title"] == "000 - MAILWATCH MASTER TASKLIST"
+    assert out["file_name"] == "MAILWATCH MASTER TASKLIST.mtl.md" and touched == [made["file_id"]]
+    assert conn.execute("SELECT display_name FROM files WHERE id = ?", (made["file_id"],)).fetchone()[0] \
+        == "MAILWATCH MASTER TASKLIST.mtl.md"
+    text = tools.export_tasklist(conn, me, made["list_id"])[0]["text"]
+    assert "# MAILWATCH MASTER TASKLIST\n" in text and "000 -" not in text
+    assert [l["title"] for l in tools.list_tasklists(conn, me)[0]["lists"] if l["id"] == made["list_id"]] \
+        == ["MAILWATCH MASTER TASKLIST"]
+    with pytest.raises(Refused) as exc:
+        tools.rename_tasklist(conn, me, setup["bobs"], "Mine")              # not one she can see
+    assert exc.value.code == "not_found"
+    with pytest.raises(Refused):
+        tools.rename_tasklist(conn, me, made["list_id"], "a/b")
+    search_only = _caller(conn, setup["alice"], "phone", can_edit=False)
+    with pytest.raises(Exception, match="only search"):
+        tools.rename_tasklist(conn, search_only, made["list_id"], "Nope")
