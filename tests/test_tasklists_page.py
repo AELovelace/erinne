@@ -64,12 +64,17 @@ def test_page_renders_with_its_parts(app_client):
     r = app_client.get("/tasklists")
     assert r.status_code == 200
     page = r.text
-    assert 'id="tl-hitlist"' in page and "Today's hit list" in page and 'id="tl-hit-add"' in page
-    assert 'id="tl-lists"' in page and 'id="tl-open"' in page and 'id="tl-visual"' in page
-    assert 'id="tl-show-visual"' in page and 'id="tl-show-source"' in page
+    # Laid out like Files: the places (side), the tasks (toolbar, breadcrumb, rows), the details (right).
+    assert 'class="fm tl"' in page and 'class="fm-side glass" id="tl-side"' in page
+    assert 'id="tl-tree"' in page and 'class="fm-toolbar tl-toolbar"' in page and 'id="tl-crumbs"' in page
+    assert 'id="tl-list"' in page and 'role="listbox"' in page and 'class="fm-info glass tl-info" id="tl-info"' in page
+    assert 'id="tl-btn-tree"' in page                                          # the places drawer on a phone
+    assert 'id="tl-new-task"' in page and 'id="tl-new-list"' in page and 'id="tl-search"' in page
+    assert 'id="tl-hit-add"' in page and 'id="tl-progress"' in page            # the 🎯 hit list view
+    assert 'data-act="source"' in page and 'data-act="export"' in page          # the List ▾ menu
     assert "tasklists.js" in page and "picker.js" in page and "codemirror.min.js" in page
     assert 'id="tl-source-save"' in page and 'id="tl-leave"' in page                  # Source saves; leaving asks
-    assert 'id="tl-new-list"' in page and 'id="tl-health"' in page
+    assert 'id="tl-lists"' not in page and 'id="tl-visual"' not in page        # the old tabs and cards are gone
     for colour in ("🟥", "🟧", "🟨", "⬜", "🔚"):
         assert colour in page                                                  # the colour filter toggles
     assert 'value="critical"' in page                                          # the criticality filter

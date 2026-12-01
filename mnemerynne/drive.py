@@ -43,11 +43,26 @@ def libraries(conn: sqlite3.Connection, access: fs.Access) -> list[dict]:
     return out
 
 
-def _file_entry(row, sha: str, access: fs.Access) -> dict:
-    """One file as the drive sees it. `modified` is the server's last change (UTC, 'YYYY-MM-DD HH:MM:SS')."""
+def _file_entry(row, sha: str, access: fs.Access, live: frozenset[int] = frozenset()) -> dict:
+    """One file as the drive sees it. `modified` is the server's last change (UTC, 'YYYY-MM-DD HH:MM:SS').
+    A live task list (`live`, tasklist_files) is never writable here: it changes on the Tasklists page (MN-25)."""
     return {"type": "file", "id": row["id"], "folder_id": row["folder_id"], "name": row["display_name"],
             "size": row["size"], "sha256": sha, "modified": row["updated_at"] or row["created_at"],
-            "can_write": access.can_write_file(row)}
+            "can_write": access.can_write_file(row) and row["id"] not in live,
+            **({"live_tasklist": True} if row["id"] in live else {})}
+
+
+def tasklist_files(conn: sqlite3.Connection) -> frozenset[int]:
+    """The files that are live task lists or hit lists (tasks.db; empty before it exists)."""
+    found: set[int] = set()
+    for table in ("task_lists", "hit_lists"):
+        try:
+            found.update(r[0] for r in conn.execute(f"SELECT file_id FROM {table} WHERE file_id IS NOT NULL"))
+        except sqlite3.OperationalError:
+            with db.table_connection(conn, "tasks", table) as tasks:
+                if tasks is not None:
+                    found.update(r[0] for r in tasks.execute(f"SELECT file_id FROM {table} WHERE file_id IS NOT NULL"))
+    return frozenset(found)
 
 
 def _shas(conn: sqlite3.Connection, ids: list[int]) -> dict[int, str]:
@@ -65,9 +80,10 @@ def listing(conn: sqlite3.Connection, access: fs.Access, collection_id: int, fol
     cursor = cursor_now(conn)                          # read first: anything after it shows up in the feed
     found = fs.browse(conn, access, collection_id, folder_id)
     shas = _shas(conn, [r["id"] for r in found["files"]])
+    live = tasklist_files(conn)
     return {"folders": [{"type": "folder", "id": r["id"], "parent_id": folder_id, "name": r["name"]}
                         for r in found["folders"]],
-            "files": [_file_entry(r, shas[r["id"]], access) for r in found["files"]],
+            "files": [_file_entry(r, shas[r["id"]], access, live) for r in found["files"]],
             "can_write": found["can_write"], "cursor": cursor}
 
 
@@ -106,13 +122,14 @@ def changes(conn: sqlite3.Connection, access: fs.Access, collection_id: int, cur
         entries.append((r["change_seq"], {"type": "folder", "id": r["id"], "parent_id": r["parent_id"],
                                           "name": r["name"], "deleted": gone}))
     access.prefetch([r for r in files if r["deleted_at"] is None])
+    live_lists = tasklist_files(conn)
     for r in files:
         if cut is not None and r["change_seq"] > cut:
             continue
         in_place = r["folder_id"] is None or r["folder_id"] in live
         gone = r["deleted_at"] is not None or not in_place or not access.can_read_file(r)
         entry = ({"type": "file", "id": r["id"], "folder_id": r["folder_id"], "name": r["display_name"],
-                  "deleted": True} if gone else {**_file_entry(r, r["blob_sha256"], access), "deleted": False})
+                  "deleted": True} if gone else {**_file_entry(r, r["blob_sha256"], access, live_lists), "deleted": False})
         entries.append((r["change_seq"], entry))
     entries.sort(key=lambda e: e[0])
     # Cut short: carry on from the cut. Complete: everything up to the counter has been seen, so start there

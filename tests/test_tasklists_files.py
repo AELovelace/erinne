@@ -99,3 +99,11 @@ def test_nightly_exports_once_into_the_family_root(conn, settings, live):
                                                                     ("000 - WORK TASKLIST.mtl.md", "_exports")]
     parent = conn.execute("SELECT parent_id FROM folders WHERE name = '_exports'").fetchall()
     assert [p["parent_id"] for p in parent] == [lists_root]                    # one _exports, in Task Lists
+
+
+def test_the_drive_says_live_lists_are_read_only(conn, settings, live):
+    from mnemerynne import drive, fs
+    access = fs.Access.of(conn, live["alice"])
+    home = permissions.private_collection_id(conn, live["alice"])
+    files = {f["id"]: f for f in drive.listing(conn, access, home, None)["files"]}
+    assert files[live["file_id"]]["can_write"] is False and files[live["file_id"]]["live_tasklist"] is True

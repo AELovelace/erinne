@@ -108,3 +108,25 @@ def test_hit_list_tools(conn, setup):
     with pytest.raises(Refused):
         tools.update_hit_list(conn, bob, added["row_id"], done=True)      # someone else's row
     assert tools.get_hit_list(conn, bob, "2026-12-01")[0]["exists"] is False
+
+
+def test_lumis_make_and_import_lists(conn, setup, settings):
+    tools, me = setup["tools"], _caller(conn, setup["alice"])
+    made = tools.create_tasklist(conn, me, "MailWatch master tasklist", "mw")[0]
+    assert made["prefix"] == "MW" and made["next_free"] == "MW-01"
+    assert tools.add_task(conn, me, made["list_id"], "Decide D1-D5", colour="🟧")[0]["ref"] == "MW-01"
+    with pytest.raises(Refused) as exc:
+        tools.create_tasklist(conn, me, "Again", "MW")
+    assert exc.value.code == "conflict"
+    # A list someone wrote as a plain file becomes live in place
+    plain = tools.create_file(conn, me, "000 - PRINTERS MASTER TASKLIST.md",
+                              content="# Printers\n\n## 🟠 This week\n\n- 🟧 **PR-01 Toner.** *(added 2026-12-01)*\n")[0]
+    checked = tools.import_tasklist(conn, me, plain["file_id"], dry_run=True)[0]
+    assert checked["dry_run"] and checked["items"] == 1
+    live = tools.import_tasklist(conn, me, plain["file_id"])[0]
+    assert live["prefix"] == "PR" and live["next_free"] == "PR-02" and live["file"].endswith(".mtl.md")
+    assert tools.import_tasklist(conn, me, plain["file_id"])[0]["status"] == "already live"
+    assert tools.add_step(conn, me, "PR-01", "Ordered.")[0]["steps"] == 1
+    broken = tools.create_file(conn, me, "dup.md", content="- 🟥 **X-1 A.**\n- 🟧 **X-1 B.**\n")[0]
+    with pytest.raises(Refused, match="used twice"):
+        tools.import_tasklist(conn, me, broken["file_id"])

@@ -39,7 +39,7 @@ from starlette.types import Receive, Scope, Send
 
 from mnemerynne import (identity, call_logs, diagnostics, messages, notices, rooms, accounts, activity, api_tokens, apis, automations,
                         automations_run, briefings, claude_links, comments, db, editing, editing_formats,
-                        fs, hitlists, m365_mail, permissions, proposals, retrieval, scratchpad, sharepoint, tasklists_files, tasklists_store,
+                        fs, hitlists, m365_mail, permissions, proposals, retrieval, scratchpad, sharepoint, tasklists_files, tasklists_move, tasklists_store,
                         xlsx_patch)
 from mnemerynne.api_tokens import Caller
 from mnemerynne.config import Settings
@@ -67,7 +67,7 @@ log = logging.getLogger("mnemerynne.mcp")
 #        formulas, rename_sheet that updates them, and a `diff` of changed cells; open_file takes `find`.
 # 1.11.0: task lists (docs/plans/tasklists.md, MN-25): list_tasklists, list_tasks, get_task, add_task, update_task,
 #        add_step, tick_task, reopen_task, claim_task, export_tasklist; one item at a time, in tasks.db; hit lists:
-#        get_hit_list, add_to_hit_list, update_hit_list.
+#        get_hit_list, add_to_hit_list, update_hit_list; create_tasklist, import_tasklist (making lists).
 MCP_VERSION = "1.11.0"
 
 PAGE_WIDTH_PX = 1200     # rendered page width: small print stays legible, JPEG stays ~100-300 KB
@@ -170,6 +170,8 @@ Task lists (tasks.db; Mnemerynne's Tasklists page):
   a live system. Changing an item someone else has claimed records it for them; a tick, recolour or retitle
   then needs `override` with a reason.
 - Never edit a task list's file with edit_text; use these tools. export_tasklist gives a list's .mtl.md text.
+- New lists: create_tasklist (title, prefix, place). A Markdown list file made some other way isn't live until
+  import_tasklist(file_id) makes it so (same ID; try dry_run first).
 - The person's hit list (the day's plan): get_hit_list, add_to_hit_list (put the task IDs in the text),
   update_hit_list. Unfinished rows carry over to the next day by themselves.
 
@@ -1581,6 +1583,67 @@ class Tools:
                 f"Claimed for {label} (claims are for work, not single changes; they lapse after "
                 f"{self.settings.scratchpad_claim_minutes} minutes)."}, []
 
+    # -- making lists: a new one, or an existing Markdown list file made live in place
+    def create_tasklist(self, conn, caller: Caller, title: str, prefix: str, library: str | None = None,
+                        folder: str | None = None) -> tuple[dict, list[int]]:
+        """A new, empty live list (Edith's layout) with its file where the person may edit (default: Agents)."""
+        if self.propose:
+            raise ToolError("Lists can't be proposed in chat; the person makes them on the Tasklists page.")
+        if not caller.can_edit:
+            raise ToolError("This connection can only search; it can't make task lists.")
+        prefix = (prefix or "").strip().upper().rstrip("-")
+        if not re.fullmatch(r"[A-Z][A-Z0-9]{0,7}", prefix):
+            raise Refused("A prefix is a capital letter then up to 7 capitals or digits, e.g. MW.", "invalid")
+        title = " ".join((title or "").split())
+        if not title or any(ch in title for ch in "/\\"):
+            raise Refused("Give the list a title (no slashes).", "invalid")
+        with db.lend(conn, tasklists_store.FEATURE, "task_lists") as t:
+            if t.execute("SELECT 1 FROM task_lists WHERE prefix = ? AND kind = 'list'", (prefix,)).fetchone():
+                raise Refused(f"There's already a list with the prefix {prefix}-.", "conflict")
+            collection_id, folder_id = self._place(conn, caller, library, folder)
+            text = tasklists_store.new_list_text(title, prefix)
+            file_id, _ = editing.create(conn, self.settings, caller, f"{title}.mtl.md", text.encode("utf-8"),
+                                        collection_id, folder_id)
+            row = conn.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
+            who, _ = self._task_who(conn, caller, None, None)
+            list_id = tasklists_store.import_text(t, text, title=title, file_id=file_id, folder_id=row["folder_id"],
+                                                  user_id=caller.user_id, who=who)
+        return {"list_id": list_id, "file_id": file_id, "prefix": prefix, "next_free": f"{prefix}-01",
+                "where": self._where(conn, row),
+                "note": "A live list: add items with add_task(list_id=...); never edit its file as text."}, [file_id]
+
+    def import_tasklist(self, conn, caller: Caller, file_id: int, dry_run: bool = False) -> tuple[dict, list[int]]:
+        """Make an existing Markdown task list (or a day's hit list) a live list, in place: same file ID, renamed
+        .mtl.md, items kept as written. It only goes ahead when the file reads in and back out unchanged."""
+        if not caller.can_edit:
+            raise ToolError("This connection can only search; it can't change task lists.")
+        try:
+            row = editing.check_item_edit(conn, caller, fs.Item("file", file_id))
+        except editing.EditError as exc:
+            raise Refused(str(exc), "forbidden") from None
+        name = row["display_name"]
+        hit = "hit list" in name.lower()
+        report = tasklists_move.move(conn, self.settings, list_files=[] if hit else [file_id],
+                                     hit_list_files=[file_id] if hit else [], user_id=caller.user_id, dry_run=dry_run)
+        if report.failed:
+            raise Refused(f"Not made live: {report.failed[0]['why']}.", "invalid")
+        if report.skipped:
+            return {"file_id": file_id, "status": "already live", "note": report.skipped[0]["why"]}, [file_id]
+        moved = report.moved[0]
+        out = {"file_id": file_id, "file": moved["new_name"], "dry_run": dry_run,
+               **({"rows": moved["rows"]} if "rows" in moved else {"items": moved["items"]})}
+        if dry_run:
+            out["note"] = "It reads in and back out unchanged; call again without dry_run to make it live."
+        else:
+            with db.lend(conn, tasklists_store.FEATURE, "task_lists") as t:
+                found = t.execute("SELECT id, prefix, next_number, number_width FROM task_lists WHERE file_id = ?",
+                                  (file_id,)).fetchone()
+            if found is not None:
+                out.update({"list_id": found["id"], "prefix": found["prefix"],
+                            "next_free": f"{found['prefix']}-{found['next_number']:0{found['number_width']}d}"})
+            out["note"] = "Live now: change it with the task tools; its file can't be edited as text any more."
+        return out, [file_id]
+
     # -- hit lists: the person's own plan for a day (hitlists.py)
     def get_hit_list(self, conn, caller: Caller, day: str | None = None) -> tuple[dict, list[int]]:
         day = day or tasklists_store.today_in("America/Los_Angeles")
@@ -2518,6 +2581,23 @@ def build_server(settings: Settings, get_embedder: Callable[[], Any],
         doesn't do the same; `release` hands it back. Claims lapse after a while. Single changes don't need one."""
         return await call(ctx, "claim_task", {"ref": ref, "plan": plan, "release": release, "list_id": list_id,
                                               "agent": agent}, tools.claim_task)
+
+    @server.tool(annotations=_EDITS)
+    async def create_tasklist(ctx: Context, title: str, prefix: str, library: str | None = None,
+                              folder: str | None = None) -> dict:
+        """Make a new, empty task list in Mnemerynne's Tasklists: `title` ("MailWatch master tasklist"), `prefix`
+        for its item IDs ("MW" gives MW-01, MW-02 ...; must be free), and where its live file goes (`library` and
+        `folder` as in create_file; default the person's Agents folder). Then add items with add_task."""
+        return await call(ctx, "create_tasklist", {"title": title, "prefix": prefix, "library": library,
+                                                   "folder": folder}, tools.create_tasklist)
+
+    @server.tool(annotations=_EDITS)
+    async def import_tasklist(ctx: Context, file_id: int, dry_run: bool = False) -> dict:
+        """Make an existing Markdown task list file (items like "- 🟧 **MW-01 Title.**") a live list in Tasklists,
+        in place: same file ID, renamed .mtl.md, every item kept as written. A day's "Hit list" file becomes that
+        day's hit list. It refuses a file whose text wouldn't come back out unchanged (e.g. an ID used twice);
+        `dry_run` only checks. After it, change the list with the task tools only."""
+        return await call(ctx, "import_tasklist", {"file_id": file_id, "dry_run": dry_run}, tools.import_tasklist)
 
     @server.tool(annotations=_READ_ONLY)
     async def get_hit_list(ctx: Context, day: str | None = None) -> dict:

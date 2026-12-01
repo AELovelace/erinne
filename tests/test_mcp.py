@@ -220,7 +220,7 @@ def test_mcp_endpoint_end_to_end(mcp_client, conn, world):
              "draft_reply", "draft_mail", "run_automation", "report_automation_run", "cancel_automation_run",
              "write_scratchpad", "claim_note", "resolve_note",
              "add_task", "update_task", "add_step", "tick_task", "reopen_task", "claim_task",
-             "add_to_hit_list", "update_hit_list"}
+             "add_to_hit_list", "update_hit_list", "create_tasklist", "import_tasklist"}
     assert {t["name"] for t in listed} == {"about", "search_documents", "read_passage", "list_libraries", "browse_folder",
                                            "find_files", "view_page", "open_file", "list_versions",
                                            "list_changes", "list_comments", "list_apis", "query_api",

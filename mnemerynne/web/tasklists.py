@@ -102,7 +102,13 @@ def lists(user=Depends(api_user), conn: sqlite3.Connection = Depends(get_db)):
                                     "GROUP BY colour", (row["id"],)).fetchall())
             waiting = t.execute("SELECT count(*) FROM task_items WHERE list_id = ? AND done = 0 AND waiting IS NOT NULL",
                                 (row["id"],)).fetchone()[0]
+            group = None                                    # the folder its live file sits in (Task Lists, Software …)
+            if row["file_id"] is not None:
+                found = conn.execute("SELECT d.name FROM files f JOIN folders d ON d.id = f.folder_id WHERE f.id = ?",
+                                     (row["file_id"],)).fetchone()
+                group = found["name"] if found else None
             out.append({"id": row["id"], "title": row["title"], "kind": row["kind"], "prefix": row["prefix"],
+                        "group": group or "My lists", "health_count": len(S.health(t, row["id"])),
                         "next_free": f"{row['prefix']}-{row['next_number']:0{row['number_width']}d}" if row["prefix"]
                         else None, "file_id": row["file_id"], "open": counts, "waiting": waiting,
                         "atera": row["atera"], "can_change": _can_change(conn, user["id"], row),

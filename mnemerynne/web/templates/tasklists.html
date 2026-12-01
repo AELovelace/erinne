@@ -2,42 +2,73 @@
 {% block title %}Tasklists · {{ product_name }}{% endblock %}
 {% block body %}
 {% include "_nav.html" %}
-{#- The Tasklists page (tasklists.js, web/tasklists.py; docs/plans/tasklists.md §3.1, §3.2, MN-25): today's hit list
-    on top, then Lists (one card per list), All open (the roll-up across lists, with filters) and one list in the
-    editor frame (Visual: edit items in place, saved as you go; Source: the list's .mtl.md text, saved item by item).
-    #lists, #open, #hitlist and #list/<id>[/<ref>] pick the view. -#}
-<main class="tl-page" id="tl" data-colours="{{ colours | join(' ') }}">
+{#- The Tasklists page (tasklists.js, web/tasklists.py, web/hitlists.py; docs/plans/tasklists.md §3.1, §3.2, MN-25),
+    laid out like Files (files.html) and using its classes: the places on the far left (🎯 Today's hit list, All open,
+    every list), the tasks in the middle (a toolbar, a breadcrumb, rows grouped by colour section), and the selected
+    task's details on the right, where it is edited and saved as you go. A list's Source (its .mtl.md text) takes
+    the place of the tasks and details. #hitlist, #open, #list/<id>[/<ref>] and #list/<id>/source pick the view.
+    On a phone one pane shows at a time: the places are a drawer (📁), the details a sheet with a back button. -#}
+<main class="fm tl" id="tl" data-colours="{{ colours | join(' ') }}">
+  <aside class="fm-side glass" id="tl-side" aria-label="Task lists">
+    <ul class="tree tl-tree" id="tl-tree" role="tree" aria-label="Task lists"></ul>
+  </aside>
 
-  {#- Today's hit list (§3.8; web/hitlists.py): big cards with a progress bar, filled by tasklists.js from
-      GET /api/hitlist. Ticking a row ticks its items (or the row itself when it has none). -#}
-  <section class="tl-hitlist glass" id="tl-hitlist" data-hook="hitlist" tabindex="-1" aria-labelledby="tl-hitlist-head">
-    <div class="tl-hit-head">
-      <h2 id="tl-hitlist-head">Today's hit list</h2>
-      <span class="muted small" id="tl-hit-day"></span>
+  <section class="fm-main glass tl-main" id="tl-main" aria-label="Tasks">
+    <div class="fm-toolbar tl-toolbar" role="toolbar" aria-label="Task actions">
+      <button type="button" id="tl-new-task" title="A new task in this list">+ New task</button>
+      <button type="button" class="tool" id="tl-new-list-open" aria-expanded="false" aria-controls="tl-new-list">+ New list</button>
+      <span class="sep"></span>
+      <span class="tl-colour-toggles" role="group" aria-label="Show only these colours">
+        {%- for c in colours %}
+        <button type="button" class="tool tl-colour-toggle" data-colour="{{ c }}" aria-pressed="false" aria-label="Only {{ c }}">{{ c }}</button>
+        {%- endfor %}
+      </span>
+      <select id="tl-f-criticality" aria-label="Criticality">
+        <option value="">Any criticality</option>
+        {%- for c in criticality %}
+        <option value="{{ c }}">{{ c }}</option>
+        {%- endfor %}
+      </select>
+      <input id="tl-f-owner" class="tl-f-owner" maxlength="80" placeholder="Owner" aria-label="Owner" autocomplete="off">
+      <button type="button" class="tool" id="tl-f-waiting" aria-pressed="false" title="Only items waiting on someone">⏸️ Waiting</button>
+      <span class="grow"></span>
+      <input type="search" id="tl-search" placeholder="Search tasks" aria-label="Search tasks" autocomplete="off">
     </div>
-    <div class="tl-progress" id="tl-hit-progress" hidden>
+
+    <div class="crumbs-row">
+      <button type="button" class="tool fm-tree-button" id="tl-btn-tree" title="Lists" aria-controls="tl-side" aria-expanded="false">📁</button>
+      <nav class="crumbs" id="tl-crumbs" aria-label="Where you are"></nav>
+      <span class="small muted tl-status" id="tl-status" aria-live="polite"></span>
+      <div class="menu-wrap" id="tl-list-menu-wrap" hidden>
+        <button type="button" class="tool" id="tl-list-menu-btn" aria-haspopup="menu" aria-expanded="false">List ▾</button>
+        <div class="menu tl-list-menu" id="tl-list-menu" role="menu" hidden>
+          <button type="button" role="menuitem" data-act="overview">Overview and health</button>
+          <button type="button" role="menuitem" data-act="source">Edit as text (Source)</button>
+          <button type="button" role="menuitem" data-act="export">Export (.mtl.md)</button>
+        </div>
+      </div>
+    </div>
+
+    {#- The hit list's progress (🎯 view). -#}
+    <div class="tl-progress" id="tl-progress" hidden>
       <div class="tl-progress-bar" role="progressbar" aria-valuemin="0" aria-label="Hit list progress"><span id="tl-hit-fill"></span></div>
       <span class="small" id="tl-hit-count"></span>
     </div>
-    <div id="tl-hitlist-body" aria-live="polite"><p class="muted small">Loading today's hit list…</p></div>
-    <form class="tl-hit-add" id="tl-hit-add" autocomplete="off">
-      <input id="tl-hit-what" maxlength="2000" placeholder="+ add to today's hit list (W-58 or plain text)" aria-label="Add a row to today's hit list">
-      <input id="tl-hit-time" maxlength="40" placeholder="Time" aria-label="Time">
+
+    {#- + New task (POST /api/tasklists/{id}/items): a title and its colour. -#}
+    <form class="tl-new-task" id="tl-new-task-form" autocomplete="off" hidden>
+      <select id="tl-nt-colour" aria-label="Colour">
+        {%- for c in colours %}
+        <option value="{{ c }}">{{ c }}</option>
+        {%- endfor %}
+      </select>
+      <input id="tl-nt-title" maxlength="300" placeholder="New task title (Enter adds it)" aria-label="New task title">
       <button type="submit">Add</button>
+      <button type="button" class="link" id="tl-nt-cancel">Cancel</button>
     </form>
-  </section>
 
-  <div class="tl-tabs seg" role="tablist" aria-label="Tasklists views" id="tl-tabs">
-    <button type="button" class="tool" role="tab" id="tl-tab-lists" data-view="lists" aria-selected="true" aria-controls="tl-lists-view">Lists</button>
-    <button type="button" class="tool" role="tab" id="tl-tab-open" data-view="open" aria-selected="false" aria-controls="tl-open-view">All open</button>
-    <button type="button" class="tool" role="tab" id="tl-tab-list" data-view="list" aria-selected="false" aria-controls="tl-list-view" hidden></button>
-  </div>
-
-  {#- Lists: one card per list the person can see. -#}
-  <section class="tl-view" id="tl-lists-view" role="tabpanel" aria-labelledby="tl-tab-lists">
-    <div class="tl-lists-tools"><button type="button" id="tl-new-list-open" aria-expanded="false" aria-controls="tl-new-list">+ New list</button></div>
-    {#- New list (POST /api/tasklists): a title, an ID prefix, and where its live file goes (none = yours only). -#}
-    <form class="tl-new-list glass" id="tl-new-list" autocomplete="off" hidden>
+    {#- + New list (POST /api/tasklists): a title, an ID prefix, and where its live file goes (none = yours only). -#}
+    <form class="tl-new-list" id="tl-new-list" autocomplete="off" hidden>
       <h2>New list</h2>
       <label>Title <input id="tl-nl-title" maxlength="120" required placeholder="e.g. 000 - PRINTERS MASTER TASKLIST"></label>
       <label>ID prefix <input id="tl-nl-prefix" maxlength="8" required pattern="[A-Z][A-Z0-9]{0,7}"
@@ -53,68 +84,40 @@
       <div class="tl-nl-actions"><button type="submit">Create</button>
         <button type="button" class="link" id="tl-nl-cancel">Cancel</button></div>
     </form>
-    <div class="tl-cards" id="tl-lists" aria-live="polite"><p class="muted">Loading…</p></div>
-  </section>
 
-  {#- All open: every open item across the person's lists, grouped by colour, then by list. -#}
-  <section class="tl-view" id="tl-open-view" role="tabpanel" aria-labelledby="tl-tab-open" hidden>
-    <form class="tl-filters glass" id="tl-filters" role="search" autocomplete="off">
-      <span class="tl-colour-toggles" role="group" aria-label="Colours">
-        {%- for c in colours %}
-        <button type="button" class="tool tl-colour-toggle" data-colour="{{ c }}" aria-pressed="false" aria-label="Only {{ c }}">{{ c }}</button>
-        {%- endfor %}
-      </span>
-      <label class="tl-filter">Criticality
-        <select id="tl-f-criticality">
-          <option value="">any</option>
-          {%- for c in criticality %}
-          <option value="{{ c }}">{{ c }}</option>
-          {%- endfor %}
-        </select>
-      </label>
-      <label class="tl-filter">List <select id="tl-f-list"><option value="">all lists</option></select></label>
-      <label class="tl-filter">Owner <input id="tl-f-owner" maxlength="80" placeholder="anyone"></label>
-      <label class="tl-filter check"><input type="checkbox" id="tl-f-waiting"> Waiting only</label>
-      <label class="tl-filter tl-filter-text">Text <input id="tl-f-text" type="search" maxlength="200" placeholder="words in the title or text"></label>
+    <div class="fm-list tl-list" id="tl-list" tabindex="0" role="listbox" aria-label="Tasks"></div>
+    <p class="fm-empty muted" id="tl-empty" hidden></p>
+
+    {#- 🎯 view: a new row for today's hit list. -#}
+    <form class="tl-hit-add" id="tl-hit-add" autocomplete="off" hidden>
+      <input id="tl-hit-what" maxlength="2000" placeholder="+ add to today's hit list (W-58 or plain text)" aria-label="Add a row to today's hit list">
+      <input id="tl-hit-time" maxlength="40" placeholder="Time" aria-label="Time">
+      <button type="submit">Add</button>
     </form>
-    <div class="tl-open" id="tl-open" aria-live="polite"></div>
   </section>
 
-  {#- One list, in the editor frame (§3.2). -#}
-  <section class="tl-view tl-editor" id="tl-list-view" role="tabpanel" aria-labelledby="tl-tab-list" hidden>
-    <header class="tl-bar glass">
-      <button type="button" class="link tl-back" id="tl-back" aria-label="Back to the lists">‹ Lists</button>
-      <strong class="tl-list-title" id="tl-list-title"></strong>
-      <span class="muted small" id="tl-list-meta"></span>
-      <details class="tl-health" id="tl-health" hidden>
-        <summary class="small" id="tl-health-sum">Health</summary>
-        <ul class="tl-health-list" id="tl-health-list"></ul>
-      </details>
-      <span class="small muted push-right" id="tl-status" aria-live="polite"></span>
-      <span class="seg" role="group" aria-label="Mode">
-        <button type="button" class="tool" id="tl-show-visual" aria-pressed="true">Visual</button>
-        <button type="button" class="tool" id="tl-show-source" aria-pressed="false">Source</button>
-      </span>
-      <a class="tl-export" id="tl-export" href="#" download>Export</a>
-      <button type="button" class="link" id="tl-close">Close</button>
-    </header>
-    <div class="tl-visual glass" id="tl-visual" aria-label="Tasks"></div>
+  {#- A whole list as text (Source): in place of the tasks and the details. -#}
+  <section class="fm-main glass tl-source-pane" id="tl-source" aria-label="The list as text" hidden>
+    <div class="fm-toolbar tl-source-bar">
+      <button type="button" class="link" id="tl-source-back">‹ Tasks</button>
+      <strong id="tl-source-title"></strong>
+      <span class="small muted tl-status" id="tl-source-status" aria-live="polite"></span>
+      <span class="grow"></span>
+      <button type="button" id="tl-source-save" title="Ctrl+S">Save</button>
+    </div>
     {#- Leaving Source with unsaved text (in-page; no beforeunload dialog). -#}
-    <div class="tl-leave glass" id="tl-leave" role="alert" hidden>
+    <div class="tl-leave" id="tl-leave" role="alert" hidden>
       <span>The text has changes that aren't saved.</span>
       <button type="button" class="small" id="tl-leave-save">Save them</button>
       <button type="button" class="small" id="tl-leave-discard">Leave without saving</button>
       <button type="button" class="link small" id="tl-leave-stay">Stay</button>
     </div>
-    <div class="tl-source glass" id="tl-source" hidden>
-      <div class="tl-source-bar">
-        <span class="muted small">The list as text (.mtl.md). Saving merges it item by item with changes others made meanwhile.</span>
-        <button type="button" id="tl-source-save" title="Ctrl+S">Save</button>
-      </div>
-      <div class="tl-source-result" id="tl-source-result" role="status" hidden></div>
-      <textarea id="tl-source-text" spellcheck="false" aria-label="The list's .mtl.md text"></textarea>
-    </div>
+    <p class="muted small tl-source-note">The list as text (.mtl.md). Saving merges it item by item with changes others made meanwhile.</p>
+    <div class="tl-source-result" id="tl-source-result" role="status" hidden></div>
+    <div class="tl-source-edit"><textarea id="tl-source-text" spellcheck="false" aria-label="The list's .mtl.md text"></textarea></div>
   </section>
+
+  <aside class="fm-info glass tl-info" id="tl-info" aria-label="Task details" tabindex="-1"></aside>
 </main>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <link rel="stylesheet" href="{{ static('vendor/codemirror/codemirror.min.css') }}">

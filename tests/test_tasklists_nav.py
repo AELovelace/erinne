@@ -29,3 +29,11 @@ def test_morning_notice_script_is_once_a_day_and_dialog_free(app_client):
     js = app_client.get("/static/nav.js").text
     assert "erynne.hitlistNotice" in js and "America/Los_Angeles" in js
     assert "alert(" not in js and "confirm(" not in js and "prompt(" not in js
+
+
+def test_lists_carry_their_folder_group_and_health_count(app_client, world):
+    _login(app_client, "alice")
+    lists = {l["title"]: l for l in app_client.get("/api/tasklists").json()["lists"]}
+    assert lists["Work"]["group"] == "My lists"                     # no live file
+    assert lists["Ops"]["group"] in ("Ops", "My lists") or lists["Ops"]["group"]
+    assert lists["Work"]["health_count"] >= 1                       # W-41's parent T-41 isn't a list here

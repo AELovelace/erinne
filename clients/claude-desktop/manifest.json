@@ -295,6 +295,14 @@
     {
       "name": "update_hit_list",
       "description": "Tick or change a hit-list row"
+    },
+    {
+      "name": "create_tasklist",
+      "description": "Make a new task list"
+    },
+    {
+      "name": "import_tasklist",
+      "description": "Make a Markdown list file a live task list"
     }
   ],
   "user_config": {
