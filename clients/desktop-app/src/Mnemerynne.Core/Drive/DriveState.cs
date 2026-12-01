@@ -39,6 +39,35 @@ public sealed class DriveState : IDisposable
             """);
         Exec("CREATE UNIQUE INDEX IF NOT EXISTS items_path ON items(rel_path COLLATE NOCASE)");
         Exec("CREATE TABLE IF NOT EXISTS cursors (collection_id INTEGER PRIMARY KEY, cursor INTEGER NOT NULL)");
+        Exec("CREATE TABLE IF NOT EXISTS done (key TEXT PRIMARY KEY)");   // one-time jobs already run (FirstTime)
+    }
+
+    /// <summary>
+    /// A one-time job (e.g. 0.2.06 marking read-only files in folders listed before it knew how) already done on
+    /// this computer? MarkDone records it once the job has finished, so a job cut short runs again.
+    /// </summary>
+    public bool IsDone(string key)
+    {
+        lock (_gate)
+        {
+            using var cmd = _db.CreateCommand();
+            cmd.CommandText = "SELECT 1 FROM done WHERE key = $k";
+            cmd.Parameters.AddWithValue("$k", key);
+            return cmd.ExecuteScalar() is not null;
+        }
+    }
+
+    public void MarkDone(string key)
+    {
+        lock (_gate)
+            Exec("INSERT OR IGNORE INTO done(key) VALUES ($k)", ("$k", key));
+    }
+
+    /// <summary>The folders (and libraries) already listed: their files are placeholders on this computer.</summary>
+    public List<LocalItem> PopulatedFolders()
+    {
+        lock (_gate)
+            return Query($"SELECT {Columns} FROM items WHERE kind IN ('c', 'd') AND populated = 1 ORDER BY rel_path");
     }
 
     private void Exec(string sql, params (string, object?)[] args)

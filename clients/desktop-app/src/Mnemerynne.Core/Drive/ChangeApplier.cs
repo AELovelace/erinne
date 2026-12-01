@@ -19,6 +19,10 @@ public interface IPlaceholders
     void Delete(string rel);
     /// <summary>Rename a local file out of the way and stop tracking it as the server's (it will go up as a new file).</summary>
     void Detach(string fromRel, string toRel);
+    /// <summary>Read-only or not in Explorer, as the server allows (a read-only library's files, a live task list).</summary>
+    void SetWritable(string rel, bool writable);
+    /// <summary>Copy a local file to a full path outside the drive (an edit the server refused, kept for the person).</summary>
+    void CopyOut(string rel, string destination);
 }
 
 /// <summary>
@@ -47,6 +51,28 @@ public sealed class ChangeApplier(DriveState state, IPlaceholders disk, Func<Dat
             catch (IOException e)
             {
                 Log.Add($"skipped {item.Type} {item.Id}: {e.Message}");   // a locked file: the next sync tries again
+            }
+        }
+    }
+
+    /// <summary>
+    /// A folder's listing, for files already on this computer: each one read-only or not, as the server says now.
+    /// (New placeholders get it when they're made; this catches files made before the server's answer changed.)
+    /// </summary>
+    public void ApplyRights(Listing listing)
+    {
+        foreach (var file in listing.Files)
+        {
+            if (state.Find(DriveId.File, file.Id) is { } known && disk.Exists(known.RelPath))
+            {
+                try
+                {
+                    disk.SetWritable(known.RelPath, file.CanWrite);
+                }
+                catch (IOException e)
+                {
+                    Log.Add($"couldn't mark {known.RelPath}: {e.Message}");   // open in a program: the next change fixes it
+                }
             }
         }
     }
@@ -115,6 +141,8 @@ public sealed class ChangeApplier(DriveState state, IPlaceholders disk, Func<Dat
                 Log.Add($"updated {target}");
             }
         }
+        if (!item.IsFolder)
+            disk.SetWritable(target, item.CanWrite);               // the server may have changed that alone (a list went live)
         state.Put(known with { CollectionId = collectionId, ParentId = item.Parent, RelPath = target, Sha256 = item.Sha256 ?? known.Sha256 });
     }
 

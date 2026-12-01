@@ -58,6 +58,7 @@ src/Mnemerynne.Core/             no Windows dependencies, unit tested
   Drive/DriveNames.cs            identities ("f:123"), Windows-safe names, conflict names, junk files
   Drive/DriveState.cs            drive.db: server id <-> path, versions, listed folders, feed cursors
   Drive/ChangeApplier.cs         applies the server's change feed to the placeholders (never loses local work)
+  Drive/RefusedSave.cs           a save the server refused (403): edit kept outside the drive, server version back
 src/Mnemerynne.Drive/            the Cloud Files provider (Windows only)
   CloudFilesInterop.cs           cfapi.h by hand, every struct offset commented
   Placeholders.cs                make / update / adopt / revert placeholders
@@ -199,6 +200,13 @@ too; delete it to forget everything.
 - **Conflicts:** a 409 on save, or a server change to a file with unsent local edits, renames the local copy
   `Name (<PC> conflict <date>).ext`. It goes up as a new file and the server's version comes down. Nothing is
   overwritten.
+- **Read-only files:** a file the server sends with `can_write: false` (a read-only library, a live task list with
+  `live_tasklist: true`, MN-25) is made with FILE_ATTRIBUTE_READONLY, and the feed or a listing switches it as the
+  server's answer changes (`SetWritable`, which keeps an in-sync file in sync). 0.2.06 lists already-opened folders
+  once more on first start, to mark files made by older versions (`drive.db` table `done`, key `read-only-files`).
+- **Refused saves:** a 403 on save (someone made the file writable and saved anyway) copies the edit to
+  `<drive folder> (not saved)\Name (not saved, <live task list|read-only> <date>).ext` beside the drive (inside it,
+  it would go up again as a new file), puts the server's version back (read-only, in sync) and says why in the status.
 - **The feed:** `/api/drive/changes` once a minute per opened library, oldest first, each item's state now
   (idempotent). See `mnemerynne/drive.py`.
 

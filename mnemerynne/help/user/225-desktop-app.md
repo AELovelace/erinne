@@ -59,7 +59,8 @@ The libraries you ticked show under the site's name in File Explorer's left-hand
 - **Renaming and moving** inside the drive does the same on the site, including moving between two of your libraries.
 - **Deleting** sends it to the site's [recycle bin](recycle-bin.md), so a mistake can be undone there.
 - **Changes made on the site** (by you in a browser, by colleagues, or by Claude) reach your computer within about a minute.
-- You can only do what you could do in [Files](files.md). A read-only library stays read-only, and the drive never shows you more than Files does.
+- You can only do what you could do in [Files](files.md). A read-only library stays read-only (its files show as **Read-only** in Explorer), and the drive never shows you more than Files does.
+- **Live task lists** (files ending `.mtl.md`, such as a work tasklist or a day's hit list) are read-only on the drive: change them on the **Tasklists** page. If an edit to a read-only file is saved anyway, the site refuses it: your edit is kept in the folder **beside** the drive called e.g. `Mnemerynne (not saved)`, the drive's file goes back to the site's version, and the app's status says why.
 
 **If a file changes in both places**, nothing is lost. Your copy is kept beside it as `Name (YOUR-PC conflict 2026-11-25).docx` and added to the site as a separate file. Compare the two and keep what you want.
 

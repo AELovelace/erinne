@@ -151,6 +151,7 @@ internal static unsafe class Cf
 
     public const uint FileAttributeDirectory = 0x10;
     public const uint FileAttributeNormal = 0x80;
+    public const uint FileAttributeReadOnly = 0x1;   // a file the server won't take changes to (Explorer: "Read-only")
 
     // ------------------------------------------------------------------------------ registration
     /// <summary>CF_SYNC_REGISTRATION (72 bytes): used only when the WinRT registration isn't available.</summary>

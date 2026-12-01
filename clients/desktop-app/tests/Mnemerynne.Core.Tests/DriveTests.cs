@@ -10,10 +10,20 @@ internal sealed class FakeDisk : IPlaceholders
 {
     public readonly Dictionary<string, (bool Folder, bool Dirty, string? Sha)> Items = new(StringComparer.OrdinalIgnoreCase);
     public readonly List<string> Detached = [];
+    public readonly HashSet<string> ReadOnly = new(StringComparer.OrdinalIgnoreCase);   // read-only in Explorer
+    public readonly List<(string Rel, string To)> CopiedOut = [];
 
     public bool Exists(string rel) => Items.ContainsKey(rel);
-    public void Create(string parentRel, string name, RemoteItem item, DriveId id) =>
+    public void Create(string parentRel, string name, RemoteItem item, DriveId id)
+    {
         Items[DriveNames.Join(parentRel, name)] = (item.IsFolder, false, item.Sha256);
+        SetWritable(DriveNames.Join(parentRel, name), item.IsFolder || item.CanWrite);   // as Placeholders.Metadata does
+    }
+    public void SetWritable(string rel, bool writable)
+    {
+        if (writable) ReadOnly.Remove(rel); else ReadOnly.Add(rel);
+    }
+    public void CopyOut(string rel, string destination) => CopiedOut.Add((rel, destination));
     public void Move(string fromRel, string toRel)
     {
         foreach (var key in Items.Keys.Where(k => k.Equals(fromRel, StringComparison.OrdinalIgnoreCase)
@@ -24,7 +34,11 @@ internal sealed class FakeDisk : IPlaceholders
             Items[toRel + key[fromRel.Length..]] = v;
         }
     }
-    public void Refresh(string rel, RemoteItem item) => Items[rel] = (false, false, item.Sha256);
+    public void Refresh(string rel, RemoteItem item)
+    {
+        Items[rel] = (false, false, item.Sha256);
+        SetWritable(rel, item.CanWrite);
+    }
     public bool HasLocalChanges(string rel) => Items.TryGetValue(rel, out var v) && v.Dirty;
     public void Delete(string rel)
     {
@@ -96,6 +110,100 @@ public class DriveTests : IDisposable
     [InlineData("download.crdownload", true)]
     [InlineData("Budget.xlsx", false)]
     public void Junk_files_are_never_uploaded(string name, bool junk) => Assert.Equal(junk, DriveNames.IsJunk(name));
+
+    // ------------------------------------------------------------ read-only files and live task lists (0.2.06)
+    private static RemoteItem LiveList(long id, string name, string sha, bool live = true) =>
+        new() { Type = "file", Id = id, Name = name, Sha256 = sha, Size = 1, CanWrite = !live, LiveTasklist = live };
+
+    [Fact]
+    public void A_live_task_list_arrives_read_only()
+    {
+        _apply.Apply(Box, [LiveList(30, "000 - WORK TASKLIST.mtl.md", "s1"), File(31, "notes.md", "s2")]);
+        Assert.Contains(@"File box\000 - WORK TASKLIST.mtl.md", _disk.ReadOnly);
+        Assert.DoesNotContain(@"File box\notes.md", _disk.ReadOnly);
+    }
+
+    [Fact]
+    public void A_file_becoming_read_only_on_the_server_follows_without_new_content()
+    {
+        _apply.Apply(Box, [File(30, "list.md", "s1")]);
+        Assert.Empty(_disk.ReadOnly);
+        _apply.Apply(Box, [LiveList(30, "list.md", "s1")]);          // same content, now a live list
+        Assert.Contains(@"File box\list.md", _disk.ReadOnly);
+        _apply.Apply(Box, [LiveList(30, "list.md", "s1", live: false)]);   // and back
+        Assert.Empty(_disk.ReadOnly);
+    }
+
+    [Fact]
+    public void Files_listed_before_the_app_knew_are_marked_by_the_re_check()
+    {
+        // 0.2.05 made this placeholder writable; the one-time re-check lists its folder again.
+        _apply.Apply(Box, [File(30, "000 - WORK TASKLIST.mtl.md", "s1")]);
+        _apply.ApplyRights(new Listing([], [LiveList(30, "000 - WORK TASKLIST.mtl.md", "s1"), File(99, "elsewhere.md", "x")], true, 1));
+        Assert.Contains(@"File box\000 - WORK TASKLIST.mtl.md", _disk.ReadOnly);
+        Assert.False(_disk.Exists(@"File box\elsewhere.md"));        // not on this computer: nothing made
+    }
+
+    [Fact]
+    public void A_refused_save_keeps_the_edit_outside_the_drive_and_puts_the_server_version_back()
+    {
+        const string rel = @"File box\000 - WORK TASKLIST.mtl.md";
+        _apply.Apply(Box, [File(30, "000 - WORK TASKLIST.mtl.md", "s1")]);
+        _disk.Items[rel] = (false, true, "edited");                    // edited here; the server answered 403
+        var notSaved = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "Mnemerynne (not saved)");
+        var server = LiveList(30, "000 - WORK TASKLIST.mtl.md", "s2");
+
+        var aside = RefusedSave.Keep(_disk, _state, rel, new DriveId(DriveId.File, 30), server, notSaved, new DateTime(2026, 12, 1));
+
+        Assert.Equal(Path.Combine(notSaved, "000 - WORK TASKLIST.mtl (not saved, live task list 2026-12-01).md"), aside);
+        Assert.Equal([(rel, aside)], _disk.CopiedOut);                 // the edit is kept, outside the drive
+        Assert.Equal((false, false, "s2"), _disk.Items[rel]);         // the server's version, in step again
+        Assert.Contains(rel, _disk.ReadOnly);
+        Assert.Equal("s2", _state.Find('f', 30)!.Sha256);
+        Assert.Equal("000 - WORK TASKLIST.mtl.md is a live task list: change it on the Tasklists page.",
+                     RefusedSave.Message("000 - WORK TASKLIST.mtl.md", server));
+    }
+
+    [Fact]
+    public void A_refused_save_of_a_file_gone_from_the_server_only_keeps_the_edit()
+    {
+        const string rel = @"File box\a.txt";
+        _apply.Apply(Box, [File(20, "a.txt", "s1")]);
+        var notSaved = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        RefusedSave.Keep(_disk, _state, rel, new DriveId(DriveId.File, 20), null, notSaved, new DateTime(2026, 12, 1));
+        Assert.Single(_disk.CopiedOut);
+        Assert.Equal("s1", _disk.Items[rel].Sha);                       // untouched: the change feed removes it
+        Assert.Contains("read-only", RefusedSave.Message("a.txt", null));
+    }
+
+    [Fact]
+    public void Not_saved_copies_get_a_free_name()
+    {
+        var day = new DateTime(2026, 12, 1);
+        var first = RefusedSave.AsideName("Budget.xlsx", "read-only", day, _ => false);
+        Assert.Equal("Budget (not saved, read-only 2026-12-01).xlsx", first);
+        Assert.Equal("Budget (not saved, read-only 2026-12-01 2).xlsx", RefusedSave.AsideName("Budget.xlsx", "read-only", day, n => n == first));
+    }
+
+    [Fact]
+    public void A_one_time_job_counts_as_done_only_once_marked()
+    {
+        Assert.False(_state.IsDone("read-only-files"));
+        Assert.False(_state.IsDone("read-only-files"));              // asking doesn't record it (a job cut short runs again)
+        _state.MarkDone("read-only-files");
+        Assert.True(_state.IsDone("read-only-files"));
+    }
+
+    [Fact]
+    public void The_server_flags_for_live_lists_are_read()
+    {
+        var listing = System.Text.Json.JsonSerializer.Deserialize<Listing>(
+            """{"folders": [], "files": [{"type": "file", "id": 7356, "name": "000 - WORK TASKLIST.mtl.md", "size": 10, "sha256": "ab", "can_write": false, "live_tasklist": true}, {"type": "file", "id": 8, "name": "a.md", "size": 1, "can_write": true}], "can_write": true, "cursor": 4}""",
+            ServerApi.Json)!;
+        Assert.False(listing.Files[0].CanWrite);
+        Assert.True(listing.Files[0].LiveTasklist);
+        Assert.False(listing.Files[1].LiveTasklist);                 // only sent when true
+    }
 
     [Fact]
     public void New_items_appear_only_in_folders_already_listed()

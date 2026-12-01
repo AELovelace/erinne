@@ -24,7 +24,9 @@ public sealed unsafe class Placeholders(string root) : IPlaceholders
         return new Cf.FsMetadata
         {
             CreationTime = t, LastAccessTime = t, LastWriteTime = t, ChangeTime = t,
-            FileAttributes = item.IsFolder ? Cf.FileAttributeDirectory : Cf.FileAttributeNormal,
+            FileAttributes = item.IsFolder ? Cf.FileAttributeDirectory
+                           : item.CanWrite ? Cf.FileAttributeNormal
+                           : Cf.FileAttributeReadOnly,          // read-only library or live task list: Explorer shows it read-only
             FileSize = item.IsFolder ? 0 : item.Size,
         };
     }
@@ -145,11 +147,38 @@ public sealed unsafe class Placeholders(string root) : IPlaceholders
             File.Delete(path);
     }
 
+    /// <summary>
+    /// Read-only in Explorer or not. Only the attribute changes (no download); a file that matched the server
+    /// is marked as matching again, since Windows may count an attribute change as a local change.
+    /// </summary>
+    public void SetWritable(string rel, bool writable)
+    {
+        var path = Full(rel);
+        if (!File.Exists(path))
+            return;
+        var had = File.GetAttributes(path);
+        var want = writable ? had & ~FileAttributes.ReadOnly : had | FileAttributes.ReadOnly;
+        if (want == had)
+            return;                                           // already right: nothing to do
+        var wasInSync = InSync(path) == Cf.InSyncState.InSync;
+        File.SetAttributes(path, want);
+        if (wasInSync)
+            MarkInSync(path);                                 // still the server's version
+    }
+
+    /// <summary>Copy a local file out of the drive (an edit the server refused, kept for the person).</summary>
+    public void CopyOut(string rel, string destination)
+    {
+        File.Copy(Full(rel), destination, overwrite: false);
+        File.SetAttributes(destination, File.GetAttributes(destination) & ~FileAttributes.ReadOnly);   // theirs to edit
+    }
+
     /// <summary>Set a local file aside under another name, as a plain file (it goes up as a new file).</summary>
     public void Detach(string fromRel, string toRel)
     {
         var to = Full(toRel);
         File.Move(Full(fromRel), to, overwrite: false);
+        File.SetAttributes(to, File.GetAttributes(to) & ~FileAttributes.ReadOnly);   // the person's own copy now
         try
         {
             using var h = Cf.OpenForConvert(to);

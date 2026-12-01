@@ -374,7 +374,9 @@ public sealed record RemoteItem
     public long Size { get; init; }
     public string? Sha256 { get; init; }               // the content's version (If-Match when saving)
     public string? Modified { get; init; }             // UTC "YYYY-MM-DD HH:MM:SS"
-    public bool CanWrite { get; init; } = true;
+    public bool CanWrite { get; init; } = true;        // false: read-only on this computer too (read-only library, live list)
+    /// <summary>A live task list (MN-25): its file is written by the server and changes only on the Tasklists page.</summary>
+    public bool LiveTasklist { get; init; }            // "live_tasklist" (sent only when true)
     public bool Deleted { get; init; }                 // change feed: gone (binned, moved away, no longer readable)
 
     public bool IsFolder => Type == "folder";

@@ -219,7 +219,8 @@ public sealed class DriveService : IAsyncDisposable
                         children.Add((name, item, new DriveId(kind, item.Id)));
                 }
                 // The placeholders are made directly; the reply then says "that's the whole folder".
-                Placeholders.CreateMany(r.Path, children);
+                Placeholders.CreateMany(r.Path, children);   // read-only already when the server says so (Metadata)
+                _applier.ApplyRights(listing);               // and files that were here already, as the server says now
                 _state.SetPopulated(rel);
                 if (here.Kind == DriveId.Library && _state.Cursor(here.CollectionId) == 0)
                     _state.SetCursor(here.CollectionId, listing.Cursor);     // changes after this listing come by the feed
@@ -476,6 +477,12 @@ public sealed class DriveService : IAsyncDisposable
                 _log($"drive: saved {rel}");
                 SetStatus("Up to date");
             }
+            catch (ServerError e) when (e.Status == HttpStatusCode.Forbidden)
+            {
+                // Refused (a live task list, a read-only library): keep the edit outside the drive, put the server's
+                // version back, and say why (RefusedSave).
+                await RefusedAsync(rel, id, known, ct);
+            }
             catch (ServerError e) when (e.Status == HttpStatusCode.Conflict)
             {
                 // Changed on the server too: keep both. The local copy steps aside and goes up as a new file;
@@ -527,16 +534,77 @@ public sealed class DriveService : IAsyncDisposable
         SetStatus("Up to date");
     }
 
+    /// <summary>Where refused edits are kept: a folder beside the drive, e.g. C:\Users\Edith\Mnemerynne (not saved).</summary>
+    public string NotSavedFolder => Path.Combine(Path.GetDirectoryName(Folder)!, Path.GetFileName(Folder) + " (not saved)");
+
+    private async Task RefusedAsync(string rel, DriveId id, LocalItem known, CancellationToken ct)
+    {
+        var name = DriveNames.NameOf(rel);
+        RemoteItem? server = null;
+        try
+        {
+            var listing = await _api.ListAsync(known.CollectionId, known.ParentId, ct);   // the file as the server has it now
+            server = listing.Files.FirstOrDefault(f => f.Id == id.Id);
+        }
+        catch (ServerError)
+        {
+            // the folder can't be read any more: the change feed removes it; the edit is still kept below
+        }
+        try
+        {
+            var aside = RefusedSave.Keep(_disk, _state, rel, id, server, NotSavedFolder, DateTime.Now);
+            _log($"drive: saving {rel} was refused ({RefusedSave.Why(server)}); kept the edit as {aside}"
+                 + (server is null ? "" : " and put the server's version back"));
+        }
+        catch (IOException e)
+        {
+            _log($"drive: saving {rel} was refused; couldn't put the server's version back yet: {e.Message}");
+        }
+        SetStatus(RefusedSave.Message(name, server));
+    }
+
+    /// <summary>
+    /// Once per computer (0.2.06): folders listed before the app knew about read-only files are listed again, so
+    /// files the server won't take changes to (live task lists, read-only libraries) become read-only in Explorer.
+    /// </summary>
+    private async Task MarkReadOnlyOnceAsync(CancellationToken ct)
+    {
+        if (_state.IsDone("read-only-files"))
+            return;
+        foreach (var folder in _state.PopulatedFolders())
+        {
+            try
+            {
+                var listing = await _api.ListAsync(folder.CollectionId, folder.Kind == DriveId.Library ? null : folder.Id, ct);
+                _applier.ApplyRights(listing);
+            }
+            catch (ServerError e)
+            {
+                _log($"drive: couldn't re-check {folder.RelPath}: {e.Message}");   // gone or no longer readable: the feed handles it
+            }
+        }
+        foreach (var line in _applier.Log) _log("drive: " + line);
+        _applier.Log.Clear();
+        _state.MarkDone("read-only-files");                  // not before: a network error part-way runs it again
+        _log("drive: marked read-only files");
+    }
+
     // ===================================================================================== the loop
     private async Task LoopAsync(CancellationToken ct)
     {
         var nextFeed = DateTime.UtcNow;
+        var rightsChecked = false;
         while (!ct.IsCancellationRequested)
         {
             try
             {
                 if (!Paused)
                 {
+                    if (!rightsChecked)
+                    {
+                        await MarkReadOnlyOnceAsync(ct);              // a network error retries it on the next turn
+                        rightsChecked = true;
+                    }
                     await UploadSettledAsync(ct);
                     if (DateTime.UtcNow >= nextFeed)
                     {
