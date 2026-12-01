@@ -185,8 +185,9 @@ def heading_level(heading: str | None) -> int:
 
 
 def section_role(kind: str, heading: str | None) -> tuple[str, str | None]:
-    """What a section is for: (role, day). Roles: header, done, todo, topic (daily ###), day (an app log's
-    ## <date>), entries (a change log's ## Entries), other."""
+    """What a section is for: (role, day). Roles: header, done, completed (a daily log's ☑️ Completed tasks: the
+    day's ticked tasks), todo, topic (daily ###), day (an app log's ## <date>), entries (a change log's ## Entries),
+    other."""
     if heading is None:
         return "header", None
     text = heading_text(heading)
@@ -194,6 +195,8 @@ def section_role(kind: str, heading: str | None) -> tuple[str, str | None]:
     if kind == "daily":
         if level == 3:
             return "topic", None
+        if "completed" in text.lower():                       # before ✅: "☑️ Completed tasks" is its own section
+            return "completed", None
         if "✅" in text or text.lower().startswith("done"):
             return "done", None
         if "📌" in text or text.lower().startswith("to do"):
@@ -459,6 +462,9 @@ def draw_change_entry(entry: dict) -> list[str]:
     for flip in change.get("flips") or []:
         out.append(f"- **Status:** {flip}")
     return out
+
+
+COMPLETED_HEADING = "## ☑️ Completed tasks"
 
 
 def new_daily_text(day: str) -> str:

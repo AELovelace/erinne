@@ -56,6 +56,13 @@ You can't edit a live log's file as text: use this page or Claude's log tools. O
 sessions: text added at the very **end** of a day's log file (without changing anything above it) is filed as a new
 entry.
 
+## Ticked tasks
+
+When a task is ticked ✅ in [Tasklists](tasklists.md), Mnemerynne logs it by itself within a minute: a line in that
+day's log under **☑️ Completed tasks** (with the list and the task's closing step), and in the app's work log. If the
+tick is undone, or the task is reopened, its line is struck. Ticks from before a library's daily logs started aren't
+logged.
+
 ## On a task
 
 In [Tasklists](tasklists.md), a task's details have a **Log** section: every entry about that task, newest first,

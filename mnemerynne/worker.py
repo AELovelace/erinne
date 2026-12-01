@@ -8,7 +8,7 @@ import sqlite3
 import time
 
 from mnemerynne import (db, directory, editing, fs, health, hitlists, jobs, lumipet, m365, proposals, retention, share,
-                        sharepoint, sync, tasklists_atera, tasklists_files, worklogs_files)
+                        sharepoint, sync, tasklists_atera, tasklists_files, worklogs_files, worklogs_store)
 from mnemerynne.clients.embed import Embedder
 from mnemerynne.config import Settings
 from mnemerynne.ingest import parts as upload_parts
@@ -181,6 +181,10 @@ def run(settings: Settings, *, once: bool = False, poll_seconds: float = 2.0) ->
                 try:
                     with db.table_connection(conn, "tasks", "log_books") as tasks:
                         if tasks is not None:
+                            ticked = worklogs_store.log_ticks(tasks)   # ticked tasks → ☑️ Completed tasks, once each
+                            if ticked["logged"] or ticked["struck"]:
+                                log.info("Work logs: %d ticked task(s) logged, %d struck.", ticked["logged"],
+                                         ticked["struck"])
                             written = worklogs_files.sweep(conn, settings, tasks)   # batched writes, today's To do
                             if written:
                                 log.info("Wrote %d work log file(s) through.", written)

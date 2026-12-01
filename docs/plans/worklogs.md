@@ -279,6 +279,13 @@ Same pattern as the task-list move: **dry run, byte-for-byte audit, one-shot mov
   topic or day, details with flip/tested/add line/correct/strike/undo, **Everyone's / My work logs** (Q6), Who,
   Tested and search filters; the **Log** section on tasks in Tasklists. Checked in a browser preview at desktop and
   375 px (`python/logs_preview.py`, launch config `mnemerynne-preview-logs`, port 8789).
+- **Deployed `ebbd071` 2026-12-01 22:11Z** after Edith checked phase 3 in the local preview.
+- **Ticked tasks (Edith, 2026-12-01, via the Tasklists session):** "when a task is completed, it moves to a completed
+  section on the log". `tasks/0005_worklog_ticks.sql` (log_cursors, log_task_ticks) + `worklogs_store.log_ticks`, run
+  by the worker every 20 s: each `task_events` tick after the cursor (never `legacy` history) becomes one entry in that
+  day's daily log under **☑️ Completed tasks** (above 📌 To do; the list and the closing step) and in the app's log,
+  exactly once; an undone tick or a later reopen strikes it; ticks with no side, or before the side's `live_from`
+  (a new side starts the day it's set up), are passed over. The task lists' code doesn't call into the logs.
 - **Before it's useful on the box (phase 4):** set IT-OPS's Daily Work Logs folder on the page (admins), and import the
   change and app logs (`import_log`, dry run first). Until then the page is empty and nothing changes for anyone.
 

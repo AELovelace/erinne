@@ -68,6 +68,22 @@ def cmd_tasklists_move(args):
         raise SystemExit(1)
 
 
+def cmd_worklogs_move(args):
+    """The one-shot move of the work logs into tasks.db (worklogs_move; docs/plans/worklogs.md §5, MN-26)."""
+    from mnemerynne import users, worklogs_move
+
+    conn = _connect()
+    user = users.get_user(conn, args.user)
+    if user is None:
+        raise SystemExit(f"No user {args.user!r}.")
+    files = list(args.file or []) + worklogs_move.files_in(conn, args.folder or [])   # named files + whole folders
+    report = worklogs_move.move(conn, get_settings(), file_ids=files, user_id=user["id"], dry_run=args.dry_run,
+                                prefixes=worklogs_move.parse_prefixes(args.prefix), daily_file=args.daily)
+    print(("DRY RUN (nothing changed): " if args.dry_run else "") + "\n".join(report.lines()))
+    if report.failed or any(not a["same"] for a in report.audit):
+        raise SystemExit(1)
+
+
 def cmd_move_back(args):
     """A phase's tables back into core for the code before it (db.move_back): the B-to-A step of an A/B test."""
     from mnemerynne import backup
@@ -813,6 +829,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--hit-list", type=int, action="append", help="A hit list file's ID (repeat)")
     p.add_argument("--dry-run", action="store_true", help="Only check each file reads in and back out unchanged")
     p.set_defaults(func=cmd_tasklists_move)
+    p = sub.add_parser("worklogs-move", help="Move change logs and app work logs (by file or folder ID) into "
+                                             "tasks.db as live logs (MN-26)")
+    p.add_argument("--user", required=True, help="Who moves them (their permissions)")
+    p.add_argument("--file", type=int, action="append", help="A log file's ID (repeat)")
+    p.add_argument("--folder", type=int, action="append", help="Every change/work log in this folder and below")
+    p.add_argument("--daily", type=int, help="Also a day's daily log file (<yyyy-mm-dd>.md) by ID")
+    p.add_argument("--prefix", action="append", metavar="NAME=PREFIX[,PREFIX]",
+                   help="Task prefixes for a log whose list isn't found by name, e.g. MAILWATCH=MW (repeat)")
+    p.add_argument("--dry-run", action="store_true", help="Only check each file reads in and back out unchanged")
+    p.set_defaults(func=cmd_worklogs_move)
     p = sub.add_parser("serve", help="Run the web app (or, with --service, one feature of it as its own process)")
     p.add_argument("--service", help="Serve only this feature (mnemerynne/services/registry.py); see "
                                      "deploy/linux/README.md")

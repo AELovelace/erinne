@@ -94,7 +94,11 @@ def side(tconn, library_id: int | None) -> dict:
 def set_side(tconn, library_id: int, *, daily_folder_id: int | None = None, timezone_name: str | None = None,
              live_from: str | None = None) -> dict:
     with _WRITE, db.transaction(tconn):
-        tconn.execute("INSERT INTO log_sides(library_id) VALUES (?) ON CONFLICT(library_id) DO NOTHING", (library_id,))
+        made = tconn.execute("INSERT INTO log_sides(library_id) VALUES (?) ON CONFLICT(library_id) DO NOTHING",
+                             (library_id,)).rowcount
+        if made and live_from is None:                       # a new side starts today: older ticks stay out of it
+            tconn.execute("UPDATE log_sides SET live_from = ? WHERE library_id = ?",
+                          (today_in(timezone_name or DEFAULT_TZ), library_id))
         if daily_folder_id is not None:
             tconn.execute("UPDATE log_sides SET daily_folder_id = ? WHERE library_id = ?", (daily_folder_id, library_id))
         if timezone_name:
@@ -611,6 +615,19 @@ def _ensure_gap_before(tconn, book_id: int, position: int) -> None:
         tconn.execute("UPDATE log_sections SET pre = ?, pre_lines = ? WHERE id = ?", (t, n, prev["id"]))
 
 
+def _completed_section(tconn, book_id: int) -> int:
+    """A daily log's ☑️ Completed tasks section (the day's ticked tasks), made above 📌 To do when it isn't there."""
+    rows = _sections(tconn, book_id)
+    for r in rows:
+        if r["role"] == "completed":
+            return r["id"]
+    todo = next((r for r in rows if r["role"] == "todo"), None)
+    position = todo["position"] if todo else len(rows)
+    _ensure_gap_before(tconn, book_id, position)
+    return _insert_section(tconn, book_id, position, heading=W.COMPLETED_HEADING, pre="", pre_lines=1,
+                           role="completed")
+
+
 def _app_day_section(tconn, book_id: int, day: str) -> int:
     """An app log's ## <day>, made above the newest day when it isn't there."""
     rows = _sections(tconn, book_id)
@@ -766,7 +783,8 @@ def add_entry(tconn, *, title: str, text: str = "", library_id: int | None = Non
               tested_note: str | None = None, links=(), apps=(), topic: str | None = None, by_edith: bool = False,
               who: str, for_whom: str | None = None, user_id: int | None = None, via: str = "tool",
               day: str | None = None, day_reason: str | None = None, change: dict | None = None,
-              daily: bool = True, handoff: bool = False, now: datetime | None = None) -> dict:
+              daily: bool = True, handoff: bool = False, now: datetime | None = None,
+              completed: bool = False, at: str | None = None) -> dict:
     """One piece of work, filed in every right place in one transaction: the side's daily log for today (under the
     topic for its main ref), the app log of every app its refs or `apps` name, and, for a change (`change` =
     {system, status, old, new, undo, why}), that system's change log. Returns the entry and where it was filed."""
@@ -781,7 +799,7 @@ def add_entry(tconn, *, title: str, text: str = "", library_id: int | None = Non
     tested = _tested(tested)
     if via not in ("page", "tool", "import", "automation", "fallback"):
         via = "tool"
-    stamp = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = at or (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")   # `at`: a tick's own time
     with _WRITE, db.transaction(tconn):
         own_day = today(tconn, library_id, now)
         if day and day != own_day:
@@ -820,7 +838,10 @@ def add_entry(tconn, *, title: str, text: str = "", library_id: int | None = Non
             touched.append(system["id"])
         if daily:
             day_row = day_book(tconn, library_id, day, who=who)
-            section_id, _ = _topic_section(tconn, day_row, refs[0] if refs else None, title, topic)
+            if completed:                                        # a ticked task: the day's ☑️ Completed tasks
+                section_id = _completed_section(tconn, day_row["id"])
+            else:
+                section_id, _ = _topic_section(tconn, day_row, refs[0] if refs else None, title, topic)
             _place(tconn, entry_id, day_row["id"], section_id, at_top=False,
                    lines=_draw(tconn, found, "daily", section_id))
             _redraw_topic(tconn, section_id)
@@ -1133,6 +1154,111 @@ def touch(tconn, book_id: int) -> None:
     """Ask for a book's file to be written again (its live To do changed with a task)."""
     with _WRITE, db.transaction(tconn):
         _bump(tconn, [book_id])
+
+
+# ------------------------------------------------------------ ticked tasks
+TICKS = "ticks"                                              # log_cursors name: the last task_events id looked at
+
+
+def _tick_side(tconn, list_row) -> int | None:
+    """The side (library) a list's ticks are logged on: its folder's library, else the only side there is."""
+    if list_row["folder_id"] is not None:
+        for table in ("core.folders", "folders"):              # core is attached to tasks.db's connections
+            try:
+                found = tconn.execute(f"SELECT collection_id FROM {table} WHERE id = ?",
+                                      (list_row["folder_id"],)).fetchone()
+            except sqlite3.OperationalError:
+                continue
+            if found is not None:
+                return found["collection_id"]
+    sides = [r[0] for r in tconn.execute("SELECT library_id FROM log_sides WHERE daily_folder_id IS NOT NULL")]
+    return sides[0] if len(sides) == 1 else None
+
+
+def _closing_step(after: str | None) -> str:
+    """The last Steps taken bullet of the item as ticked, without its *(stamp)*."""
+    if not after:
+        return ""
+    from mnemerynne import tasklists as T
+    try:
+        steps = T.Item(lines=after.split("\n")).steps
+    except Exception:                                          # an odd item: log the tick without a step
+        return ""
+    if not steps:
+        return ""
+    return re.sub(r"\s*\*\([^()]*\)\*\s*$", "", steps[-1]["text"]).strip()
+
+
+def log_ticks(tconn, now: datetime | None = None, limit: int = 500) -> dict:
+    """Ticked tasks into the work logs (Edith 2026-12-01): every task_events row with op 'tick' after the cursor
+    (never 'legacy' history) becomes one entry in that day's daily log, under ☑️ Completed tasks, and in its app's
+    work log, exactly once. A tick that was later undone, or a task reopened after it, gets its entry struck.
+    Ticks on a side with no daily logs, or before its live_from day, are passed over. Returns the counts."""
+    out = {"logged": 0, "skipped": 0, "struck": 0}
+    row = tconn.execute("SELECT value FROM log_cursors WHERE name = ?", (TICKS,)).fetchone()
+    cursor = row["value"] if row else 0
+    high = tconn.execute("SELECT coalesce(max(id), 0) FROM task_events").fetchone()[0]   # read first: no tick slips by
+    ticks = tconn.execute("SELECT * FROM task_events WHERE id > ? AND id <= ? AND op = 'tick' ORDER BY id LIMIT ?",
+                          (cursor, high, limit)).fetchall()
+    last = high if len(ticks) < limit else ticks[-1]["id"]
+    for ev in ticks:
+        if tconn.execute("SELECT 1 FROM log_task_ticks WHERE event_id = ?", (ev["id"],)).fetchone():
+            continue                                           # logged already (a sweep that stopped half way)
+        entry_id = None
+        lst = tconn.execute("SELECT * FROM task_lists WHERE id = ?", (ev["list_id"],)).fetchone()
+        library_id = _tick_side(tconn, lst) if lst is not None else None
+        side_row = side(tconn, library_id) if library_id is not None else None
+        day = today_in((side_row or {}).get("timezone") or DEFAULT_TZ,
+                       datetime.strptime(ev["at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc))
+        usable = (side_row is not None and side_row["daily_folder_id"] is not None and not ev["undone_by"]
+                  and (side_row["live_from"] is None or day >= side_row["live_from"]))
+        if usable:
+            item = tconn.execute("SELECT title FROM task_items WHERE list_id = ? AND ref = ?",
+                                 (ev["list_id"], ev["item_ref"])).fetchone()
+            title = item["title"] if item else (ev["summary"] or ev["item_ref"])
+            step = _closing_step(ev["after"])
+            text = f"Ticked in *{lst['title']}*" + (f": {step}" if step else ".")
+            own_day = today(tconn, library_id, now)
+            try:
+                found = add_entry(tconn, title=f"✅ {ev['item_ref']} {title}", text=text, library_id=library_id,
+                                  refs=[ev["item_ref"]], tested="n/a", who=ev["who"] or "someone",
+                                  user_id=ev["user_id"], via="automation", day=day,
+                                  day_reason=None if day == own_day else "ticked that day (logged by the sweep)",
+                                  completed=True, at=ev["at"], now=now)
+                entry_id = found["id"]
+                out["logged"] += 1
+            except StoreError:                                 # e.g. an ID the log can't take: pass it over
+                out["skipped"] += 1
+        else:
+            out["skipped"] += 1
+        with _WRITE, db.transaction(tconn):
+            tconn.execute("INSERT OR IGNORE INTO log_task_ticks(event_id, entry_id, list_id, ref) VALUES (?, ?, ?, ?)",
+                          (ev["id"], entry_id, ev["list_id"], ev["item_ref"]))
+            tconn.execute("INSERT INTO log_cursors(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET"
+                          " value = excluded.value", (TICKS, ev["id"]))
+    if last > cursor and (not ticks or last > ticks[-1]["id"]):
+        with _WRITE, db.transaction(tconn):                    # nothing after the last tick: move past it all
+            tconn.execute("INSERT INTO log_cursors(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET"
+                          " value = max(value, excluded.value)", (TICKS, last))
+    # Ticks taken back: undone, or the task reopened later (and not ticked again by that same tick).
+    for t in tconn.execute("SELECT * FROM log_task_ticks WHERE closed IS NULL AND entry_id IS NOT NULL").fetchall():
+        ev = tconn.execute("SELECT undone_by FROM task_events WHERE id = ?", (t["event_id"],)).fetchone()
+        why = None
+        if ev is None or ev["undone_by"]:
+            why = ("undone", "the tick was undone")
+        elif tconn.execute("SELECT 1 FROM task_events WHERE list_id = ? AND item_ref = ? AND op = 'reopen' AND id > ?"
+                           " AND undone_by IS NULL", (t["list_id"], t["ref"], t["event_id"])).fetchone():
+            why = ("reopened", "the task was reopened")
+        if why is None:
+            continue
+        try:
+            update_entry(tconn, t["entry_id"], who="Mnemerynne", via="automation", strike=why[1])
+        except StoreError:
+            pass                                               # the entry was removed by hand: nothing to strike
+        with _WRITE, db.transaction(tconn):
+            tconn.execute("UPDATE log_task_ticks SET closed = ? WHERE event_id = ?", (why[0], t["event_id"]))
+        out["struck"] += 1
+    return out
 
 
 # ----------------------------------------------------------------- health

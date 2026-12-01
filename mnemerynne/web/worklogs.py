@@ -128,7 +128,7 @@ def _entry_out(t, found: dict, *, user_id: int, html: bool = True, topic: str | 
 def _topic_of(t, entry_id: int, book_id: int) -> str | None:
     row = t.execute("SELECT s.heading, s.role FROM log_placements p JOIN log_sections s ON s.id = p.section_id"
                     " WHERE p.entry_id = ? AND p.book_id = ?", (entry_id, book_id)).fetchone()
-    return W.heading_text(row["heading"]) if row and row["role"] == "topic" else None
+    return W.heading_text(row["heading"]) if row and row["role"] in ("topic", "completed") else None   # ☑️ ticks too
 
 
 # --------------------------------------------------------------------- page
