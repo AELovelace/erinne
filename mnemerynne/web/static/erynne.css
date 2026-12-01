@@ -1556,7 +1556,8 @@ html[data-desktop-app] .topbar.main-bar { display: none; }
 /* The Tasklists page (tasklists.html, tasklists.js), built on the file manager's layout and classes (.fm, .fm-side,
    .fm-main, .fm-toolbar, .crumbs, .row, .fm-info): the places on the left, the tasks in the middle, the selected
    task's details on the right. Only what Tasklists adds is here. */
-.fm.tl { grid-template-columns: 15rem minmax(0, 1fr) minmax(22rem, 34rem); }
+.fm.tl { grid-template-columns: 15rem minmax(0, 1fr) minmax(22rem, 34rem);
+  margin: 0; }                    /* exactly one window tall (var(--page-h)): the page itself never scrolls, only its panes */
 .tl [hidden] { display: none !important; }
 .tl .fm-info { width: auto; }
 .tl.source-on { grid-template-columns: 15rem minmax(0, 1fr); }
