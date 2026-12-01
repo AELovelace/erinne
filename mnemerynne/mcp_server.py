@@ -40,6 +40,7 @@ from starlette.types import Receive, Scope, Send
 from mnemerynne import (identity, call_logs, diagnostics, messages, notices, rooms, accounts, activity, api_tokens, apis, automations,
                         automations_run, briefings, claude_links, comments, db, editing, editing_formats,
                         fs, hitlists, m365_mail, permissions, proposals, retrieval, scratchpad, sharepoint, tasklists_files, tasklists_move, tasklists_store,
+                        worklogs, worklogs_files, worklogs_store,
                         xlsx_patch)
 from mnemerynne.api_tokens import Caller
 from mnemerynne.config import Settings
@@ -68,7 +69,10 @@ log = logging.getLogger("mnemerynne.mcp")
 # 1.11.0: task lists (docs/plans/tasklists.md, MN-25): list_tasklists, list_tasks, get_task, add_task, update_task,
 #        add_step, tick_task, reopen_task, claim_task, export_tasklist; one item at a time, in tasks.db; hit lists:
 #        get_hit_list, add_to_hit_list, update_hit_list; create_tasklist, import_tasklist (making lists).
-MCP_VERSION = "1.11.0"
+# 1.12.0: work logs (docs/plans/worklogs.md, MN-26): log_entry, log_change, update_log_entry, get_log,
+#        find_log_entries, create_log, import_log; entries in tasks.db, the logs' files drawn from them; get_task
+#        shows a task's last log entries.
+MCP_VERSION = "1.12.0"
 
 PAGE_WIDTH_PX = 1200     # rendered page width: small print stays legible, JPEG stays ~100-300 KB
 PAGE_MAX_PX = 2000       # cap on either side, for unusually long or wide pages
@@ -174,6 +178,17 @@ Task lists (tasks.db; Mnemerynne's Tasklists page):
   import_tasklist(file_id) makes it so (same ID; try dry_run first).
 - The person's hit list (the day's plan): get_hit_list, add_to_hit_list (put the task IDs in the text),
   update_hit_list. Unfinished rows carry over to the next day by themselves.
+
+Work logs (tasks.db; Mnemerynne's Logs page):
+- After each meaningful piece of work, one log_entry (title, text, refs, tested + tested_note): it is filed in
+  today's daily log, the apps' work logs and on the tasks at once. Every change to a live system: log_change
+  (system, old, new, undo, why; status "planned" before the change, then update_log_entry(status="done")).
+- The time and the day (the person's Pacific date) come from Mnemerynne's clock: never write them. No secrets.
+- update_log_entry adds a line, sets tested, flips a change, corrects (with `revision`) or strikes an entry.
+- get_log reads a day, an app log or a change log as short summaries (`mine` for the person's own work logs
+  only); find_log_entries asks questions across them ("not tested", "still planned", "everything on NW-28").
+- Never edit a live log's file with edit_text (refused; text added at the very end of a daily log is filed as
+  an entry). New logs: create_log; a log written as a plain file becomes live with import_log.
 
 Briefings and security:
 - my_briefing lists what's waiting for the person in Mnemerynne; security_feeds the new CVEs in what we
@@ -1488,6 +1503,10 @@ class Tools:
                 out["children"] = [dict(c) for c in children]
             out["history"] = [{"id": e["id"], "at": e["at"], "who": e["who"], "summary": e["summary"]}
                               for e in tasklists_store.events(t, lst["id"], row["ref"], limit=10)]
+            log = [{"id": e["id"], "day": e["day"], "who": e["who"], "title": e["title"], "tested": e["tested"]}
+                   for e in worklogs_store.entries_for_ref(t, row["ref"], limit=5)]   # its work log entries (MN-26)
+            if log:
+                out["log"] = log
         return out, []
 
     def _task_change(self, conn, caller: Caller, ref: str, list_id: int | None, fn, *, name=None, agent=None) -> dict:
@@ -1642,6 +1661,335 @@ class Tools:
                 out.update({"list_id": found["id"], "prefix": found["prefix"],
                             "next_free": f"{found['prefix']}-{found['next_number']:0{found['number_width']}d}"})
             out["note"] = "Live now: change it with the task tools; its file can't be edited as text any more."
+        return out, [file_id]
+
+    # ------------------------------------------------------------- work logs
+    # docs/plans/worklogs.md (MN-26): every piece of work is one log entry in tasks.db, filed by one call in the
+    # day's daily log, its apps' work logs and (for a change) the system's change log; the logs' files are drawn
+    # from the entries (worklogs_files). Permissions are the logs' files' (a daily log's: its side's folder).
+    @staticmethod
+    def _log_refused(exc: worklogs_store.StoreError) -> Refused:
+        return Refused(str(exc), {404: "not_found", 409: "conflict"}.get(exc.status, "invalid"))
+
+    def _log_books(self, conn, caller: Caller, tconn, kind: str | None = None) -> list[sqlite3.Row]:
+        """The logs this person's Claude may read: one with a live file where that file is shared with Claude;
+        a daily log without one where its side's folder is; any other without one only its maker's."""
+        access = editing.ai_access(conn, caller.user_id, "claude")
+        found = []
+        sql = "SELECT * FROM log_books" + (" WHERE kind = ?" if kind else "") + " ORDER BY kind, day DESC, title"
+        for row in tconn.execute(sql, (kind,) if kind else ()):
+            if row["file_id"] is not None:
+                file = conn.execute("SELECT id, collection_id, folder_id, claude_hidden FROM files WHERE id = ? AND "
+                                    "deleted_at IS NULL", (row["file_id"],)).fetchone()
+                if file is not None and access.can_reach_file(file):
+                    found.append(row)
+            elif row["kind"] == "daily":
+                side = worklogs_store.side(tconn, row["library_id"])
+                if row["library_id"] is not None and access.can_read(row["library_id"], side["daily_folder_id"]):
+                    found.append(row)
+            elif row["created_by"] == caller.user_id:
+                found.append(row)
+        return found
+
+    def _log_side(self, conn, caller: Caller, tconn, library: int | str | None) -> int:
+        """The side (library) an entry belongs to: the one named, else the only side with daily logs set up that
+        this person's Claude can see."""
+        if library not in (None, ""):
+            return self._place(conn, caller, library, None)[0]
+        access = editing.ai_access(conn, caller.user_id, "claude")
+        sides = [r["library_id"] for r in tconn.execute("SELECT * FROM log_sides WHERE daily_folder_id IS NOT NULL")
+                 if access.can_read(r["library_id"], r["daily_folder_id"])]
+        if len(sides) == 1:
+            return sides[0]
+        if not sides:
+            raise Refused("No library has daily work logs set up for you yet (an admin sets the Daily Work Logs "
+                          "folder on the Logs page).", "not_found")
+        names = [conn.execute("SELECT name FROM collections WHERE id = ?", (s,)).fetchone() for s in sides]
+        raise Refused("Say which library the entry is for (`library`): " + ", ".join(n["name"] for n in names if n)
+                      + ".", "invalid")
+
+    def _log_writer(self, conn, caller: Caller, tconn, book_row=None, *, library_id: int | None = None) -> None:
+        """Refused unless Claude may write this log for the person (the same check as editing its file; a daily
+        log without a file yet: its side's Daily Work Logs folder)."""
+        if not caller.can_edit:
+            raise ToolError("This connection can only search. To let Claude write work logs, open Claude in "
+                            "Mnemerynne and turn on “Let Claude edit files” for this token.")
+        try:
+            if book_row is not None and book_row["file_id"] is not None:
+                editing.check_item_edit(conn, caller, fs.Item("file", book_row["file_id"]))
+                return
+            if book_row is not None and book_row["kind"] != "daily":
+                if book_row["created_by"] != caller.user_id:
+                    raise Refused("You can't write to this log.", "forbidden")
+                return
+            lib = book_row["library_id"] if book_row is not None else library_id
+            side = worklogs_store.side(tconn, lib)
+            if lib is None or side["daily_folder_id"] is None:
+                raise Refused("That library has no Daily Work Logs folder set up yet.", "not_found")
+            editing.check_edit(conn, caller.user_id, caller.can_edit, lib, side["daily_folder_id"])
+        except editing.EditError as exc:
+            raise Refused(f"{exc} Ask for access with request_edit_access.", "forbidden") from None
+
+    def _log_out(self, found: dict, *, full: bool = False) -> dict:
+        out = worklogs_store.summary(found, length=4000 if full else 200)
+        if full:
+            out["text"] = found["body"]
+            out["tested_note"] = found["tested_note"]
+            out["links"] = found["links"]
+            if found.get("change"):
+                out["change"] = {k: found["change"][k] for k in ("status", "old_value", "new_value", "undo", "why",
+                                                                 "flips", "system_title")}
+        return {k: v for k, v in out.items() if v not in (None, "", [])}
+
+    def _log_targets(self, conn, caller: Caller, t, library_id: int, refs, apps, system, daily: bool) -> list:
+        """Check every log an entry is about to be filed in, before it is."""
+        targets = []
+        try:
+            refs = worklogs_store._clean_refs(refs)
+            if system is not None:
+                targets.append(worklogs_store.find_book(t, system, kind="change", library_id=library_id))
+            targets.extend(worklogs_store._app_books_for(t, refs, apps, library_id))
+        except worklogs_store.StoreError as exc:
+            raise self._log_refused(exc) from None
+        visible = {r["id"] for r in self._log_books(conn, caller, t)}
+        for row in targets:
+            if row["id"] not in visible:
+                raise Refused(f"You can't see the log {row['title']!r}.", "not_found")
+            self._log_writer(conn, caller, t, row)
+        if daily:
+            day_row = worklogs_store.day_book(t, library_id, worklogs_store.today(t, library_id), create=False)
+            self._log_writer(conn, caller, t, day_row, library_id=library_id)
+        return targets
+
+    def _log_add(self, conn, caller: Caller, *, title: str, text: str, refs, tested, tested_note, links, apps,
+                 topic, by_edith, step, library, day, day_reason, name, agent, for_whom, change=None,
+                 daily: bool = True, handoff: bool = False) -> tuple[dict, list[int]]:
+        with db.lend(conn, worklogs_store.FEATURE, "log_books") as t:
+            library_id = self._log_side(conn, caller, t, library)
+            self._log_targets(conn, caller, t, library_id, refs, apps, (change or {}).get("system"), daily)
+            who, _ = self._task_who(conn, caller, name, agent)
+            try:
+                found = worklogs_store.add_entry(
+                    t, title=title, text=text, library_id=library_id, refs=refs or (), tested=tested,
+                    tested_note=tested_note, links=links or (), apps=apps or (), topic=topic, by_edith=by_edith,
+                    who=who, for_whom=for_whom, user_id=caller.user_id, via="tool", day=day, day_reason=day_reason,
+                    change=change, daily=daily, handoff=handoff)
+            except worklogs_store.StoreError as exc:
+                raise self._log_refused(exc) from None
+            worklogs_files.write_quietly(conn, self.settings, t, worklogs_files.placed_books(found),
+                                         actor_id=caller.user_id, via="claude", summary=f"entry {found['id']} ({who})")
+        out = self._log_out(found)
+        notes = ["Filed (time and day from Mnemerynne's clock). update_log_entry changes it; nothing else to write."]
+        if step and found["refs"]:
+            try:
+                self.add_step(conn, caller, found["refs"][0], step, name=name, agent=agent, for_whom=for_whom)
+                out["step_added_to"] = found["refs"][0]
+            except (Refused, ToolError) as exc:
+                notes.append(f"The step on {found['refs'][0]} wasn't added: {exc}")
+        elif step:
+            notes.append("No step added: the entry names no task (refs).")
+        if change is not None and found["change"]["status"] == "planned":
+            notes.append(f"Planned: flip it with update_log_entry(entry_id={found['id']}, status=\"done\") once live.")
+        out["note"] = " ".join(notes)
+        return out, []
+
+    def log_entry(self, conn, caller: Caller, title: str, text: str = "", refs: list[str] | None = None,
+                  tested: str | None = None, tested_note: str | None = None, links: list | None = None,
+                  apps: list[str] | None = None, topic: str | None = None, by_edith: bool = False,
+                  step: str | None = None, library: str | None = None, day: str | None = None,
+                  day_reason: str | None = None, name: str | None = None, agent: str | None = None,
+                  for_whom: str | None = None, handoff: bool = False) -> tuple[dict, list[int]]:
+        if self.propose:
+            raise ToolError("Work log entries can't be proposed in chat; agents write them with the connector.")
+        return self._log_add(conn, caller, title=title, text=text, refs=refs, tested=tested, tested_note=tested_note,
+                             links=links, apps=apps, topic=topic, by_edith=by_edith, step=step, library=library,
+                             day=day, day_reason=day_reason, name=name, agent=agent, for_whom=for_whom,
+                             handoff=handoff)
+
+    def log_change(self, conn, caller: Caller, system: str, title: str, old: str | None = None,
+                   new: str | None = None, undo: str | None = None, why: str | None = None, status: str = "done",
+                   text: str = "", tested: str | None = None, tested_note: str | None = None,
+                   refs: list[str] | None = None, links: list | None = None, apps: list[str] | None = None,
+                   by_edith: bool = False, step: str | None = None, library: str | None = None,
+                   daily: bool = True, name: str | None = None, agent: str | None = None,
+                   for_whom: str | None = None) -> tuple[dict, list[int]]:
+        if self.propose:
+            raise ToolError("Change-log entries can't be proposed in chat; agents write them with the connector.")
+        change = {"system": system, "status": status, "old": old, "new": new, "undo": undo, "why": why}
+        return self._log_add(conn, caller, title=title, text=text, refs=refs, tested=tested, tested_note=tested_note,
+                             links=links, apps=apps, topic=None, by_edith=by_edith, step=step, library=library,
+                             day=None, day_reason=None, name=name, agent=agent, for_whom=for_whom, change=change,
+                             daily=daily)
+
+    def update_log_entry(self, conn, caller: Caller, entry_id: int, add_text: str | None = None,
+                         tested: str | None = None, tested_note: str | None = None, status: str | None = None,
+                         title: str | None = None, text: str | None = None, strike: str | None = None,
+                         link=None, refs: list[str] | None = None, revision: int | None = None,
+                         name: str | None = None, agent: str | None = None) -> tuple[dict, list[int]]:
+        if self.propose:
+            raise ToolError("Work log entries can't be changed from chat.")
+        with db.lend(conn, worklogs_store.FEATURE, "log_books") as t:
+            try:
+                found = worklogs_store.entry(t, entry_id)
+            except worklogs_store.StoreError as exc:
+                raise self._log_refused(exc) from None
+            visible = {r["id"]: r for r in self._log_books(conn, caller, t)}
+            places = [visible.get(p["book_id"]) for p in found["placements"]]
+            if not places or any(p is None for p in places):
+                raise Refused(f"There's no log entry {entry_id} you can see.", "not_found")
+            for row in places:
+                self._log_writer(conn, caller, t, row)
+            who, _ = self._task_who(conn, caller, name, agent)
+            try:
+                found = worklogs_store.update_entry(t, entry_id, who=who, user_id=caller.user_id, via="tool",
+                                                    add_text=add_text, tested=tested, tested_note=tested_note,
+                                                    status=status, title=title, text=text, strike=strike, link=link,
+                                                    refs=refs, revision=revision)
+            except worklogs_store.Stale as exc:
+                raise Refused(f"{exc} Read it again with get_log or find_log_entries.", "conflict") from None
+            except worklogs_store.StoreError as exc:
+                raise self._log_refused(exc) from None
+            worklogs_files.write_quietly(conn, self.settings, t, worklogs_files.placed_books(found),
+                                         actor_id=caller.user_id, via="claude", summary=f"entry {entry_id} ({who})")
+        return {**self._log_out(found), "note": "Changed in every log it's filed in. The person can undo it."}, []
+
+    def get_log(self, conn, caller: Caller, day: str | None = None, library: str | None = None,
+                app: str | None = None, system: str | None = None, ref: str | None = None, mine: bool = False,
+                who: str | None = None, full: bool = False, limit: int = 50) -> tuple[dict, list[int]]:
+        limit = max(1, min(int(limit or 50), 300))
+        with db.lend(conn, worklogs_store.FEATURE, "log_books") as t:
+            books = self._log_books(conn, caller, t)
+            ids = [r["id"] for r in books]
+            libraries = sorted({r["library_id"] for r in books if r["library_id"] is not None})
+            try:
+                if app or system:
+                    row = worklogs_store.find_book(t, app or system, kind="app" if app else "change")
+                    if row["id"] not in ids:
+                        raise Refused("You can't see that log.", "not_found")
+                    found = worklogs_store.entries(t, book_id=row["id"], ref=ref, who=who,
+                                                   user_id=caller.user_id if mine else None, limit=limit)
+                    head = {"log": row["title"], "kind": row["kind"], "file_id": row["file_id"]}
+                else:
+                    library_id = self._log_side(conn, caller, t, library) if (library or len(libraries) != 1) \
+                        else libraries[0]
+                    day = day or worklogs_store.today(t, library_id)
+                    if day == "yesterday":
+                        from datetime import date, timedelta
+                        day = (date.fromisoformat(worklogs_store.today(t, library_id)) - timedelta(days=1)).isoformat()
+                    found = worklogs_store.entries(t, library_ids=[library_id], day=day, ref=ref, who=who,
+                                                   user_id=caller.user_id if mine else None, limit=limit,
+                                                   newest_first=False)
+                    book_row = worklogs_store.day_book(t, library_id, day, create=False)
+                    head = {"day": day, "file_id": book_row["file_id"] if book_row else None}
+            except worklogs_store.StoreError as exc:
+                raise self._log_refused(exc) from None
+        entries = [self._log_out(e, full=full) for e in found]
+        return {**head, "mine": mine, "entries": entries, "count": len(entries),
+                "note": ("Short summaries; full=true for the whole text." if entries and not full else
+                         "Nothing logged there yet." if not entries else "")}, []
+
+    def find_log_entries(self, conn, caller: Caller, text: str | None = None, ref: str | None = None,
+                         app: str | None = None, system: str | None = None, who: str | None = None,
+                         mine: bool = False, since: str | None = None, until: str | None = None,
+                         tested: str | None = None, status: str | None = None, kind: str | None = None,
+                         limit: int = 50) -> tuple[dict, list[int]]:
+        limit = max(1, min(int(limit or 50), 300))
+        with db.lend(conn, worklogs_store.FEATURE, "log_books") as t:
+            books = self._log_books(conn, caller, t)
+            libraries = sorted({r["library_id"] for r in books if r["library_id"] is not None})
+            book_id = None
+            try:
+                if app or system:
+                    row = worklogs_store.find_book(t, app or system, kind="app" if app else "change")
+                    if row["id"] not in {r["id"] for r in books}:
+                        raise Refused("You can't see that log.", "not_found")
+                    book_id = row["id"]
+                if status:
+                    status = worklogs_store._status(status)
+                found = worklogs_store.entries(t, library_ids=libraries, book_id=book_id, ref=ref, who=who,
+                                               user_id=caller.user_id if mine else None, text=text, since=since,
+                                               until=until, tested=tested, status=status, kind=kind, limit=limit)
+            except worklogs_store.StoreError as exc:
+                raise self._log_refused(exc) from None
+        visible = {r["id"] for r in books}
+        found = [e for e in found if any(p["book_id"] in visible for p in e["placements"])]
+        return {"entries": [self._log_out(e) for e in found], "count": len(found),
+                "note": "Newest first." if found else "Nothing matches."}, []
+
+    def create_log(self, conn, caller: Caller, kind: str, title: str, prefixes: list[str] | None = None,
+                   library: str | None = None, folder: str | None = None, what: str = "") -> tuple[dict, list[int]]:
+        """A new app work log or change log, live from the start, with its file where the person may edit."""
+        if self.propose:
+            raise ToolError("Logs can't be proposed in chat; the person makes them on the Logs page.")
+        if not caller.can_edit:
+            raise ToolError("This connection can only search; it can't make logs.")
+        if kind not in ("app", "change"):
+            raise Refused("kind is app (a work log) or change (a change log); daily logs make themselves.", "invalid")
+        title = " ".join((title or "").split())
+        if not title or any(ch in title for ch in "/\\"):
+            raise Refused("Give the log a title: the app's or system's name (no slashes).", "invalid")
+        with db.lend(conn, worklogs_store.FEATURE, "log_books") as t:
+            collection_id, folder_id = self._place(conn, caller, library, folder)
+            who, _ = self._task_who(conn, caller, None, None)
+            text = worklogs.new_app_text(title, what) if kind == "app" else worklogs.new_change_text(title, what)
+            file_title = f"000 - {title.upper()} {'WORK LOG' if kind == 'app' else 'CHANGE LOG'}"
+            file_id, _ = editing.create(conn, self.settings, caller, f"{file_title}.md", text.encode("utf-8"),
+                                        collection_id, folder_id)
+            row = conn.execute("SELECT * FROM files WHERE id = ?", (file_id,)).fetchone()
+            try:
+                book_id = worklogs_store.import_text(
+                    t, text, kind=kind, title=file_title, file_id=file_id, folder_id=row["folder_id"],
+                    library_id=row["collection_id"], prefixes=[p.strip().upper().rstrip("-") for p in prefixes or ()],
+                    aliases=[title], user_id=caller.user_id, who=who)
+            except worklogs_store.StoreError as exc:
+                raise self._log_refused(exc) from None
+            worklogs_files.mark_current(t, book_id)
+        return {"log_id": book_id, "file_id": file_id, "kind": kind, "where": self._where(conn, row),
+                "note": "A live log: write to it with log_entry / log_change; never edit its file as text."}, [file_id]
+
+    def import_log(self, conn, caller: Caller, file_id: int, kind: str | None = None,
+                   prefixes: list[str] | None = None, dry_run: bool = False) -> tuple[dict, list[int]]:
+        """Make an existing Markdown log a live log, in place (same file ID, same name, every line kept)."""
+        if not caller.can_edit:
+            raise ToolError("This connection can only search; it can't change logs.")
+        try:
+            row = editing.check_item_edit(conn, caller, fs.Item("file", file_id))
+        except editing.EditError as exc:
+            raise Refused(str(exc), "forbidden") from None
+        name = row["display_name"]
+        guess = ("change" if "CHANGE LOG" in name.upper() else "app" if "WORK LOG" in name.upper() else
+                 "daily" if re.fullmatch(r"\d{4}-\d{2}-\d{2}\.md", name) else None)
+        kind = kind or guess
+        if kind not in worklogs.KINDS:
+            raise Refused("Say which kind of log it is: daily, app or change.", "invalid")
+        if editing.is_live_tasklist(conn, file_id) or editing.live_log_kind(conn, file_id):
+            return {"file_id": file_id, "status": "already live"}, [file_id]
+        try:
+            text = store.content_path(conn, self.settings, file_id).read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            raise Refused("That file isn't UTF-8 text.", "invalid") from None
+        doc = worklogs.parse(text, kind)
+        if worklogs.render(doc) != text:
+            raise Refused("Not made live: it wouldn't come back out unchanged.", "invalid")
+        out = {"file_id": file_id, "kind": kind, "entries": len(doc.entries), "sections": len(doc.sections) - 1,
+               "dry_run": dry_run}
+        if dry_run:
+            out["note"] = "It reads in and back out unchanged; call again without dry_run to make it live."
+            return out, [file_id]
+        with db.lend(conn, worklogs_store.FEATURE, "log_books") as t:
+            who, _ = self._task_who(conn, caller, None, None)
+            try:
+                book_id = worklogs_store.import_text(
+                    t, text, kind=kind, title=name[:-3] if name.lower().endswith(".md") else name, file_id=file_id,
+                    folder_id=row["folder_id"], library_id=row["collection_id"],
+                    day=name[:10] if kind == "daily" else None,
+                    prefixes=[p.strip().upper().rstrip("-") for p in prefixes or ()], user_id=caller.user_id, who=who)
+                assert worklogs_store.export(t, book_id) == text
+            except worklogs_store.StoreError as exc:
+                raise self._log_refused(exc) from None
+            worklogs_files.mark_current(t, book_id)
+        out.update({"log_id": book_id, "note": "Live now: write to it with the log tools; its file can't be "
+                                               "edited as text any more."})
         return out, [file_id]
 
     # -- hit lists: the person's own plan for a day (hitlists.py)
@@ -2598,6 +2946,109 @@ def build_server(settings: Settings, get_embedder: Callable[[], Any],
         day's hit list. It refuses a file whose text wouldn't come back out unchanged (e.g. an ID used twice);
         `dry_run` only checks. After it, change the list with the task tools only."""
         return await call(ctx, "import_tasklist", {"file_id": file_id, "dry_run": dry_run}, tools.import_tasklist)
+
+    @server.tool(annotations=_EDITS)
+    async def log_entry(ctx: Context, title: str, text: str = "", refs: list[str] | None = None,
+                        tested: str | None = None, tested_note: str | None = None, links: list | None = None,
+                        apps: list[str] | None = None, topic: str | None = None, by_edith: bool = False,
+                        step: str | None = None, library: str | None = None, day: str | None = None,
+                        day_reason: str | None = None, name: str | None = None, agent: str | None = None,
+                        for_whom: str | None = None, handoff: bool = False) -> dict:
+        """Log one piece of work, filed in every right place by this one call: today's daily work log (the
+        person's Pacific date, worked out for you; under the topic for its first ref), the app work log of every
+        app its refs name (MN-25 → Mnemerynne) or `apps` names, and linked to each task. `title`: a few words;
+        `text`: what changed, file paths, commits (Markdown). `refs`: task IDs ["MN-26"]. `tested`: yes, partly,
+        no or n/a, with `tested_note` (say plainly when it wasn't). `links`: commits ("9b92dc7"), file IDs, URLs.
+        `by_edith`: Edith did it herself (shown *(Edith)*). `step`: also add this as a Steps taken line on the
+        first ref. Never put secrets in (refused). Times come from Mnemerynne's clock; never write them."""
+        return await call(ctx, "log_entry", {"title": title, "text": text, "refs": refs, "tested": tested,
+                                             "tested_note": tested_note, "links": links, "apps": apps,
+                                             "topic": topic, "by_edith": by_edith, "step": step,
+                                             "library": library, "day": day, "day_reason": day_reason,
+                                             "name": name, "agent": agent, "for_whom": for_whom,
+                                             "handoff": handoff}, tools.log_entry)
+
+    @server.tool(annotations=_EDITS)
+    async def log_change(ctx: Context, system: str, title: str, old: str | None = None, new: str | None = None,
+                         undo: str | None = None, why: str | None = None, status: str = "done", text: str = "",
+                         tested: str | None = None, tested_note: str | None = None, refs: list[str] | None = None,
+                         links: list | None = None, apps: list[str] | None = None, by_edith: bool = False,
+                         step: str | None = None, library: str | None = None, daily: bool = True,
+                         name: str | None = None, agent: str | None = None, for_whom: str | None = None) -> dict:
+        """Log a change to a live system: an entry in `system`'s change log (its name "Network", a task prefix
+        "NW", or the log's file ID 7513), newest first, plus the matching line in today's daily log and app log,
+        in one call. Give `old` (the value before: that's the undo), `new`, `undo`, `why`. `status`: planned
+        (write it before the change; flip it with update_log_entry once live), done, temporary, not_done, undone.
+        Other fields as log_entry. No keys or passwords."""
+        return await call(ctx, "log_change", {"system": system, "title": title, "old": old, "new": new,
+                                              "undo": undo, "why": why, "status": status, "text": text,
+                                              "tested": tested, "tested_note": tested_note, "refs": refs,
+                                              "links": links, "apps": apps, "by_edith": by_edith, "step": step,
+                                              "library": library, "daily": daily, "name": name, "agent": agent,
+                                              "for_whom": for_whom}, tools.log_change)
+
+    @server.tool(annotations=_EDITS)
+    async def update_log_entry(ctx: Context, entry_id: int, add_text: str | None = None, tested: str | None = None,
+                               tested_note: str | None = None, status: str | None = None, title: str | None = None,
+                               text: str | None = None, strike: str | None = None, link: str | None = None,
+                               refs: list[str] | None = None, revision: int | None = None, name: str | None = None,
+                               agent: str | None = None) -> dict:
+        """Change one log entry, in every log it's filed in: `add_text` (a line, stamped), `tested` +
+        `tested_note`, `status` (flip a change: planned → done, not_done, undone; the history keeps the flip),
+        `title`/`text` (a correction: pass the `revision` you read, so someone else's newer change isn't lost),
+        `strike` (with the reason: it stays, crossed out), `link`, `refs`. The person can undo any change."""
+        return await call(ctx, "update_log_entry", {"entry_id": entry_id, "add_text": add_text, "tested": tested,
+                                                    "tested_note": tested_note, "status": status, "title": title,
+                                                    "text": text, "strike": strike, "link": link, "refs": refs,
+                                                    "revision": revision, "name": name, "agent": agent},
+                          tools.update_log_entry)
+
+    @server.tool(annotations=_READ_ONLY)
+    async def get_log(ctx: Context, day: str | None = None, library: str | None = None, app: str | None = None,
+                      system: str | None = None, ref: str | None = None, mine: bool = False,
+                      who: str | None = None, full: bool = False, limit: int = 50) -> dict:
+        """Read a log as short entry summaries with their IDs (cheap; `full` for the whole text): a day's daily
+        log (`day` yyyy-mm-dd, "yesterday", default today), or an app's work log (`app`) or a system's change
+        log (`system`), newest first. `mine`: only this person's own work logs (theirs and their agents');
+        else everyone's. `who`: one name. `ref`: one task. Changes nothing."""
+        return await call(ctx, "get_log", {"day": day, "library": library, "app": app, "system": system,
+                                           "ref": ref, "mine": mine, "who": who, "full": full, "limit": limit},
+                          tools.get_log)
+
+    @server.tool(annotations=_READ_ONLY)
+    async def find_log_entries(ctx: Context, text: str | None = None, ref: str | None = None,
+                               app: str | None = None, system: str | None = None, who: str | None = None,
+                               mine: bool = False, since: str | None = None, until: str | None = None,
+                               tested: str | None = None, status: str | None = None, kind: str | None = None,
+                               limit: int = 50) -> dict:
+        """Questions over every work log you can see: `text`, `ref` ("everything on NW-28"), `app`, `system`,
+        `who` or `mine` (my work logs vs everyone's), `since`/`until` (yyyy-mm-dd or a UTC time), `tested`
+        (yes, partly, no, n/a, or "unset" for entries that don't say), `status` ("planned": changes not live
+        yet), `kind` (work or change). Newest first. Changes nothing."""
+        return await call(ctx, "find_log_entries", {"text": text, "ref": ref, "app": app, "system": system,
+                                                    "who": who, "mine": mine, "since": since, "until": until,
+                                                    "tested": tested, "status": status, "kind": kind,
+                                                    "limit": limit}, tools.find_log_entries)
+
+    @server.tool(annotations=_EDITS)
+    async def create_log(ctx: Context, kind: str, title: str, prefixes: list[str] | None = None,
+                         library: str | None = None, folder: str | None = None, what: str = "") -> dict:
+        """Make a new live log: `kind` app (an app work log) or change (a change log), `title` the app's or
+        system's name ("MailWatch"), `prefixes` the task prefixes that feed it (["MW"]), and where its file goes
+        (`library`, `folder` as in create_file). Daily logs make themselves on the day's first entry."""
+        return await call(ctx, "create_log", {"kind": kind, "title": title, "prefixes": prefixes,
+                                              "library": library, "folder": folder, "what": what},
+                          tools.create_log)
+
+    @server.tool(annotations=_EDITS)
+    async def import_log(ctx: Context, file_id: int, kind: str | None = None, prefixes: list[str] | None = None,
+                         dry_run: bool = False) -> dict:
+        """Make an existing Markdown log file a live log, in place (same file ID and name, every line kept as
+        written): `kind` daily, app or change (guessed from the name). `prefixes`: the task prefixes that feed
+        an app or change log. It refuses a file whose text wouldn't come back out unchanged; `dry_run` only
+        checks. After it, write to the log with the log tools only."""
+        return await call(ctx, "import_log", {"file_id": file_id, "kind": kind, "prefixes": prefixes,
+                                              "dry_run": dry_run}, tools.import_log)
 
     @server.tool(annotations=_READ_ONLY)
     async def get_hit_list(ctx: Context, day: str | None = None) -> dict:

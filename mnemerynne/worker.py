@@ -8,7 +8,7 @@ import sqlite3
 import time
 
 from mnemerynne import (db, directory, editing, fs, health, hitlists, jobs, lumipet, m365, proposals, retention, share,
-                        sharepoint, sync, tasklists_atera, tasklists_files)
+                        sharepoint, sync, tasklists_atera, tasklists_files, worklogs_files)
 from mnemerynne.clients.embed import Embedder
 from mnemerynne.config import Settings
 from mnemerynne.ingest import parts as upload_parts
@@ -123,6 +123,7 @@ def run(settings: Settings, *, once: bool = False, poll_seconds: float = 2.0) ->
     last_pets, pet_cursor = 0.0, 0
     last_hitlists = 0.0
     last_atera = 0.0
+    last_worklogs = 0.0
     try:
         while not stopping:
             did_work = run_one(conn, settings, embedder)
@@ -175,6 +176,16 @@ def run(settings: Settings, *, once: bool = False, poll_seconds: float = 2.0) ->
                                          ", ".join(f"#{k} ({n} rows)" for k, n in carried.items()))
                 except Exception:  # never let a carry-over stop ingestion
                     log.exception("Hit list carry-over failed")
+            if time.monotonic() - last_worklogs > worklogs_files.SWEEP_SECONDS:   # work logs → their live files (MN-26)
+                last_worklogs = time.monotonic()
+                try:
+                    with db.table_connection(conn, "tasks", "log_books") as tasks:
+                        if tasks is not None:
+                            written = worklogs_files.sweep(conn, settings, tasks)   # batched writes, today's To do
+                            if written:
+                                log.info("Wrote %d work log file(s) through.", written)
+                except Exception:  # never let a log write stop ingestion
+                    log.exception("Work log write-through failed")
             if time.monotonic() - last_atera > 180:     # task lists → Atera tickets, both ways (MN-25 §3.9)
                 last_atera = time.monotonic()
                 try:

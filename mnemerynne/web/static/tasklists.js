@@ -911,6 +911,7 @@
 
     if (can) art.append(stepForm(item));
     art.append(boardBox(item, can));
+    art.append(logBox(item));                                               // its work log entries (MN-26)
     art.append(historyBox(item, can));
     const actions = el("div", "info-actions");
     const src = el("a", "button-like soft", "Open in Source");
@@ -1324,6 +1325,48 @@
       else if (canChange(Number(row.dataset.list))) toggleTick(Number(row.dataset.list), row.dataset.ref);
     }
   }                                                                         // ↑/↓ select, Enter/→ details, Space ticks
+
+  // -------------------------------------------------------------- work log
+  function logBox(item) {
+    const d = el("details", "tl-history tl-log");
+    d.append(el("summary", "small", "Log"));
+    const body = el("div", "tl-history-body");
+    d.append(body);
+    d.addEventListener("toggle", function () {
+      if (d.open) { state.detailOpen.add("log"); loadLog(item, body); } else state.detailOpen.delete("log");
+    });
+    if (state.detailOpen.has("log")) d.open = true;
+    return d;
+  }                                                                         // the task's Log disclosure: its work log entries
+
+  async function loadLog(item, body) {
+    body.replaceChildren(el("p", "muted small", "Loading…"));
+    let entries;
+    try {
+      entries = (await call("GET", "/api/logs/ref/" + encodeURIComponent(item.ref))).entries;
+    } catch (e) {
+      body.replaceChildren(el("p", "muted small", e.message));
+      return;
+    }
+    body.replaceChildren();
+    if (!entries.length) {
+      body.append(el("p", "muted small", "Nothing logged on " + item.ref + " yet."));
+      return;
+    }
+    const ul = el("ul", "small");
+    entries.forEach(function (e) {
+      const li = el("li");
+      const a = el("a", "", e.title);
+      a.href = "/logs#day/" + encodeURIComponent(e.day || "") + "/entry/" + e.id;
+      if (e.struck) a.style.textDecoration = "line-through";
+      const when = [(e.day || "") + (e.at ? " " + e.at.slice(11, 16) + "Z" : ""), e.who].filter(Boolean).join(" · ");
+      li.append(el("span", "muted", when + " · "), a);                     // "2026-12-01 21:54Z · Lumi · <title>"
+      if (e.status) li.append(el("span", "muted", " (" + e.status.replace("_", " ") + ")"));
+      if (e.tested) li.append(el("span", "muted", " · tested: " + e.tested));
+      ul.append(li);
+    });
+    body.append(ul);
+  }                                                                         // newest first, each a link to its day on the Logs page
 
   // -------------------------------------------------------------- history
   function historyBox(item, can) {

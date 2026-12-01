@@ -104,6 +104,9 @@ CONNECTOR_ONLY_TOOLS = {"create_folder", "rename_item", "move_item", "delete_ite
                         "list_tasklists", "list_tasks", "get_task", "add_task", "update_task", "add_step", "tick_task",
                         "reopen_task", "claim_task", "export_tasklist", "get_hit_list", "add_to_hit_list",
                         "update_hit_list", "create_tasklist", "import_tasklist",
+                        # Work logs (MN-26): the agents' record keeping; people use the Logs page.
+                        "log_entry", "log_change", "update_log_entry", "get_log", "find_log_entries",
+                        "create_log", "import_log",
                         # Automator's: an automation never starts or reports automations itself.
                         "list_automations", "run_automation", "get_automation_run", "list_automation_tasks",
                         "report_automation_run", "cancel_automation_run"}

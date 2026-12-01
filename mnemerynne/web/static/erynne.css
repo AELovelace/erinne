@@ -1798,3 +1798,62 @@ button.tl-more { padding: .1rem .5rem; }
 .nav-menu .badge.hitlist { margin-left: .3rem; }
 .nav-more .nav-hitlist { font-weight: 600; }
 .hitlist-notice { border-left-color: var(--rose); }
+
+/* ---- Logs (MN-26) ---- */
+/* The Logs page (logs.html, logs.js) carries .tl too, so it gets Tasklists' grid, chips, tree and phone behaviour;
+   only what Logs adds is here: entry rows (time, title, chips), topic/day groups, the add form, the details. */
+.lg-whose { display: inline-flex; gap: .2rem; }
+.lg-whose button[aria-pressed="true"], .lg button.tool[aria-pressed="true"] { background: var(--petal-soft); color: var(--ink); }
+.lg-group { margin-bottom: .4rem; }
+.lg-group-head { font-size: .86rem; font-weight: 600; cursor: default; }
+.lg-row { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr); gap: .5rem; align-items: start;
+  padding: .35rem .5rem; border-radius: 8px; cursor: pointer; }
+.lg-row:hover { background: var(--petal-soft); }
+.lg-row.selected { background: var(--glass-strong); box-shadow: inset 3px 0 0 var(--petal); }
+.lg-row-main { display: flex; flex-direction: column; gap: .2rem; min-width: 0; }
+.lg-title { font-weight: 500; overflow-wrap: anywhere; }
+.lg-row-meta { display: flex; flex-wrap: wrap; gap: .25rem; }
+.lg-time { padding-top: .1rem; font-variant-numeric: tabular-nums; }
+.lg-struck .lg-title, .lg-detail-title.lg-struck { text-decoration: line-through; color: var(--muted); }
+.lg-mine { border-color: var(--petal); }
+.lg-tested-yes { background: var(--ok-bg); color: var(--ok-fg); border-color: transparent; }
+.lg-tested-no { background: var(--bad-bg); color: var(--bad-fg); border-color: transparent; }
+.lg-tested-partly { background: var(--busy-bg); color: var(--busy-fg); border-color: transparent; }
+.lg-tested-unset { color: var(--muted); border-style: dashed; }
+.lg-status-planned { background: var(--busy-bg); color: var(--busy-fg); border-color: transparent; }
+.lg-status-done { background: var(--ok-bg); color: var(--ok-fg); border-color: transparent; }
+.lg-status-undone, .lg-status-not_done { background: var(--bad-bg); color: var(--bad-fg); border-color: transparent; }
+.lg-ref-done { color: var(--muted); }
+.lg-ref-red { border-color: rgba(230, 50, 70, .6); }
+.lg-ref-orange { border-color: rgba(240, 140, 40, .6); }
+.lg-ref-yellow { border-color: rgba(220, 190, 40, .6); }
+.lg-warn { background: var(--bad-bg); color: var(--bad-fg); border-color: transparent; }
+.lg-form { display: grid; gap: .5rem; padding: .8rem; margin: .4rem .6rem; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--glass-strong); }
+.lg-form h2 { margin: 0; font-size: 1rem; }
+.lg-form label { display: grid; gap: .2rem; font-size: .86rem; }
+.lg-form textarea, .lg-form input, .lg-form select { width: 100%; }
+.lg-form-row { display: flex; gap: .5rem; align-items: end; }
+.lg-form-row .grow { flex: 1; }
+.lg-change-fields { display: grid; gap: .5rem; }
+.lg-info { padding: .8rem 1rem; }
+.lg-detail-title { margin: .2rem 0; font-size: 1.1rem; overflow-wrap: anywhere; }
+.lg-field { margin: .6rem 0; display: grid; gap: .2rem; }
+.lg-change { border: 1px solid var(--line); border-radius: 10px; padding: .5rem .7rem; margin: .5rem 0; }
+.lg-change-head { font-weight: 600; margin-bottom: .3rem; }
+.lg-change p { margin: .15rem 0; overflow-wrap: anywhere; }
+.lg-actions { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .4rem; }
+.lg-body { margin: .5rem 0; overflow-wrap: anywhere; }
+.lg-inline { display: flex; flex-wrap: wrap; gap: .35rem; align-items: start; margin: .4rem 0; }
+.lg-inline input, .lg-inline textarea { flex: 1 1 12rem; min-width: 0; }
+.lg-correct { flex-direction: column; align-items: stretch; }
+.lg-refs { display: flex; flex-direction: column; gap: .25rem; }
+.lg-ref-link { text-decoration: none; color: inherit; }
+.lg-filed { margin: 0; padding-left: 1.1rem; }
+.lg-history ul { padding-left: 1.1rem; }
+.lg-hint { margin: 1rem; }
+.lg-sides { margin: 0; padding-left: 1.1rem; }
+@media (max-width: 760px) {
+  .lg-row { grid-template-columns: 3.4rem minmax(0, 1fr); }
+  .lg-whose button { padding-left: .4rem; padding-right: .4rem; }
+}

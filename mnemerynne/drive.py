@@ -53,9 +53,10 @@ def _file_entry(row, sha: str, access: fs.Access, live: frozenset[int] = frozens
 
 
 def tasklist_files(conn: sqlite3.Connection) -> frozenset[int]:
-    """The files that are live task lists or hit lists (tasks.db; empty before it exists)."""
+    """The files that are live task lists, hit lists or work logs (tasks.db; empty before it exists). The drive
+    shows them all read-only: they change on the Tasklists or Logs page, or through the tools (MN-25, MN-26)."""
     found: set[int] = set()
-    for table in ("task_lists", "hit_lists"):
+    for table in ("task_lists", "hit_lists", "log_books"):
         try:
             found.update(r[0] for r in conn.execute(f"SELECT file_id FROM {table} WHERE file_id IS NOT NULL"))
         except sqlite3.OperationalError:

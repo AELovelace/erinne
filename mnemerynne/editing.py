@@ -27,6 +27,7 @@ from __future__ import annotations
 import hashlib
 import io
 import os
+import re
 import secrets
 import shutil
 import sqlite3
@@ -84,6 +85,74 @@ def is_live_tasklist(conn: sqlite3.Connection, file_id: int) -> bool:
                                                    (file_id,)).fetchone():
                 return True
     return False
+
+
+def live_log_kind(conn: sqlite3.Connection, file_id: int) -> str | None:
+    """'daily', 'app' or 'change' when this file is a live work log kept by tasks.db (docs/plans/worklogs.md,
+    MN-26): its text is drawn from log entries and is not edited as text. None otherwise."""
+    query = "SELECT kind FROM log_books WHERE file_id = ?"
+    try:
+        found = conn.execute(query, (file_id,)).fetchone()
+        return found["kind"] if found else None
+    except sqlite3.OperationalError:
+        pass                                           # not attached to this connection (opened before tasks.db)
+    with db.table_connection(conn, "tasks", "log_books") as tasks:
+        if tasks is None:
+            return None
+        found = tasks.execute(query, (file_id,)).fetchone()
+        return found["kind"] if found else None
+
+
+def _worklog_fallback(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row, added: str,
+                      actor_id: int) -> str:
+    """The append-only fallback (Q3, Edith 2026-12-01), for sessions that can't see the log tools yet: text added
+    at the end of a live daily log becomes a new log entry (via 'fallback'), and the file is drawn again from the
+    database. Returns the file's new version."""
+    from mnemerynne import worklogs as W, worklogs_files, worklogs_store as L
+    lines = added.strip("\n").split("\n")                                     # the text added at the end
+    first = next((ln for ln in lines if ln.strip()), "")
+    rest = lines[lines.index(first) + 1:] if first else []
+    title = re.sub(r"^(#+|[-*+])[ \t]+", "", first.strip())                   # its first line, without # or -
+    title = re.sub(r"^\*\*(.+?)\*\*:?", r"\1", title).strip() or "Entry"      # and without its bold
+    body = "\n".join(ln[2:] if ln.startswith("- ") else ln for ln in rest).strip()   # the rest: the entry's text
+    user = conn.execute("SELECT username FROM users WHERE id = ?", (actor_id,)).fetchone()
+    with db.table_connection(conn, "tasks", "log_books") as tasks:
+        book_row = L.book_for_file(tasks, row["id"])
+        today = L.today(tasks, book_row["library_id"])
+        refs = W.refs_in(added, L.known_prefixes(tasks))
+        try:
+            L.add_entry(tasks, title=title[:300], text=body, library_id=book_row["library_id"], refs=refs,
+                        tested=W.tested_in(added), who=user["username"] if user else "someone", user_id=actor_id,
+                        via="fallback", day=book_row["day"],
+                        day_reason=None if book_row["day"] == today else "added to that day's file as text")
+        except L.StoreError as exc:
+            raise EditForbidden(str(exc)) from None
+        worklogs_files.write_book(conn, settings, tasks, book_row["id"], actor_id=actor_id,
+                                  summary="an entry added as text (fallback)", force=True)
+        return sha256(L.export(tasks, book_row["id"]).encode("utf-8"))
+
+
+def _worklog_lock(conn: sqlite3.Connection, settings: Settings, row: sqlite3.Row, current: bytes, data: bytes,
+                  actor_id: int, tasklist_write: bool) -> str | None:
+    """A text save of a live work log is refused, except the daily logs' append-only fallback (Q3): then the
+    added text becomes an entry and this returns the file's new version (the save is done)."""
+    if tasklist_write:
+        return None
+    kind = live_log_kind(conn, row["id"])
+    if kind is None:
+        return None
+    if kind == "daily" and data.startswith(current) and data[len(current):].strip():
+        try:
+            added = data[len(current):].decode("utf-8")
+        except UnicodeDecodeError:
+            added = ""
+        if added.strip():
+            return _worklog_fallback(conn, settings, row, added, actor_id)
+    tools = "log_entry, log_change, update_log_entry"
+    extra = " (Adding text at the very end of a day's log, without changing anything above it, files it as a new " \
+            "entry.)" if kind == "daily" else ""
+    raise EditForbidden(f"“{row['display_name']}” is a live work log. Add to it on the Logs page or with the log "
+                        f"tools ({tools}), not as text.{extra}")
 
 
 def _tasklist_lock(conn: sqlite3.Connection, row: sqlite3.Row, tasklist_write: bool) -> None:
@@ -459,6 +528,9 @@ def replace_content(conn: sqlite3.Connection, settings: Settings, file_id: int, 
                            f"Try again once they've closed it.")
     _office_lock(conn, row, via)                                               # open in the browser Office editor?
     _tasklist_lock(conn, row, tasklist_write)                                  # a live task list: not as text
+    fallback = _worklog_lock(conn, settings, row, current, data, actor_id, tasklist_write)   # a live work log
+    if fallback is not None:
+        return fallback
     if len(data) > settings.edit_max_bytes:
         raise EditError(f"The result would be over {settings.edit_max_bytes // (1024 * 1024)} MB.")
     new_sha = sha256(data)

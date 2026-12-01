@@ -303,6 +303,34 @@
     {
       "name": "import_tasklist",
       "description": "Make a Markdown list file a live task list"
+    },
+    {
+      "name": "log_entry",
+      "description": "Log a piece of work in the day's log, app logs and tasks at once"
+    },
+    {
+      "name": "log_change",
+      "description": "Log a change to a live system in its change log"
+    },
+    {
+      "name": "update_log_entry",
+      "description": "Add to, flip, correct or strike a log entry"
+    },
+    {
+      "name": "get_log",
+      "description": "Read a day's, an app's or a system's log as short summaries"
+    },
+    {
+      "name": "find_log_entries",
+      "description": "Search the work logs (not tested, still planned, by task)"
+    },
+    {
+      "name": "create_log",
+      "description": "Make a new app work log or change log"
+    },
+    {
+      "name": "import_log",
+      "description": "Make a Markdown log file a live log"
     }
   ],
   "user_config": {

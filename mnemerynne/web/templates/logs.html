@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}Logs · {{ product_name }}{% endblock %}
+{% block body %}
+{% include "_nav.html" %}
+{#- The Logs page (logs.js, web/worklogs.py; docs/plans/worklogs.md §3.2–3.4, MN-26), laid out like Tasklists and
+    Files and using their classes (it carries .tl, so it gets Tasklists' grid, chips and phone behaviour): the places
+    on the left (days, app work logs, change logs, saved views, Health), the entries in the middle (grouped by topic
+    for a day, by day for a log), and the selected entry's details on the right. #today, #day/<date>, #book/<id>,
+    #view/<name>, #health and #settings pick the view; /entry/<id> on the end selects an entry. On a phone one pane
+    shows at a time: the places are a drawer (📁), the details a sheet with ‹ Entries. -#}
+<main class="fm tl lg" id="lg" data-admin="{{ 'yes' if is_admin else 'no' }}">
+  <aside class="fm-side glass" id="lg-side" aria-label="Logs">
+    <ul class="tree tl-tree" id="lg-tree" role="tree" aria-label="Logs"></ul>
+  </aside>
+
+  <section class="fm-main glass tl-main" id="lg-main" aria-label="Log entries">
+    <div class="fm-toolbar tl-toolbar" role="toolbar" aria-label="Log actions">
+      <button type="button" id="lg-add-entry" title="Log a piece of work">+ Add entry</button>
+      <button type="button" class="tool" id="lg-add-change" title="Log a change to a live system">+ Add change</button>
+      <span class="sep"></span>
+      <span class="lg-whose" role="group" aria-label="Whose work logs">
+        <button type="button" class="tool" id="lg-everyone" aria-pressed="true">Everyone's</button>
+        <button type="button" class="tool" id="lg-mine" aria-pressed="false">My work logs</button>
+      </span>
+      <select id="lg-f-tested" aria-label="Tested">
+        <option value="">Tested: any</option>
+        <option value="yes">Tested</option>
+        <option value="partly">Partly tested</option>
+        <option value="no">Not tested</option>
+        <option value="unset">Doesn't say</option>
+      </select>
+      <input id="lg-f-who" class="tl-f-owner" maxlength="80" placeholder="Who" aria-label="Who" autocomplete="off">
+      <span class="grow"></span>
+      <input type="search" id="lg-search" placeholder="Search entries" aria-label="Search entries" autocomplete="off">
+    </div>
+
+    <div class="crumbs-row">
+      <button type="button" class="tool fm-tree-button" id="lg-btn-tree" title="Logs" aria-controls="lg-side" aria-expanded="false">📁</button>
+      <nav class="crumbs" id="lg-crumbs" aria-label="Where you are"></nav>
+      <span class="small muted tl-status" id="lg-status" aria-live="polite"></span>
+      <a class="tool small" id="lg-file-link" hidden>Open the file</a>
+    </div>
+
+    {#- + Add entry / + Add change (POST /api/logs/entries). -#}
+    <form class="lg-form" id="lg-form" autocomplete="off" hidden>
+      <h2 id="lg-form-title">Add entry</h2>
+      <label>Title <input id="lg-f-title" maxlength="500" required placeholder="A few words: what was done"></label>
+      <div class="lg-change-fields" id="lg-change-fields" hidden>
+        <label>System (change log) <select id="lg-f-system"></select></label>
+        <label>Status <select id="lg-f-status">
+          {%- for key, emoji, words in statuses %}
+          <option value="{{ key }}"{% if key == 'done' %} selected{% endif %}>{{ emoji }} {{ words }}</option>
+          {%- endfor %}
+        </select></label>
+        <label>Old value (the undo) <textarea id="lg-f-old" rows="2" maxlength="4000"></textarea></label>
+        <label>New value <textarea id="lg-f-new" rows="2" maxlength="4000"></textarea></label>
+        <label>How to undo it <input id="lg-f-undo" maxlength="4000"></label>
+        <label>Why <input id="lg-f-why" maxlength="4000"></label>
+      </div>
+      <label>What happened <textarea id="lg-f-text" rows="4" maxlength="20000" placeholder="What changed, file paths, commits (Markdown)"></textarea></label>
+      <label>Tasks <input id="lg-f-refs" maxlength="300" placeholder="e.g. MN-26, W-58"></label>
+      <div class="lg-form-row">
+        <label>Tested <select id="lg-f-tested-new">
+          <option value="">Doesn't say</option>
+          <option value="yes">Yes</option>
+          <option value="partly">Partly</option>
+          <option value="no">No</option>
+          <option value="n/a">Not needed</option>
+        </select></label>
+        <label class="grow">How <input id="lg-f-tested-note" maxlength="2000" placeholder="What was checked, or what wasn't"></label>
+      </div>
+      <label>Links <input id="lg-f-links" maxlength="2000" placeholder="Commits, file IDs or addresses, separated by spaces"></label>
+      <p class="small muted">The time and day come from Mnemerynne's clock. No passwords or keys (at most their last 5 characters).</p>
+      <p class="small error" id="lg-form-error" role="alert" hidden></p>
+      <div class="tl-nl-actions"><button type="submit">Add</button>
+        <button type="button" class="link" id="lg-form-cancel">Cancel</button></div>
+    </form>
+
+    {#- Settings (admins): where a library's daily work logs go. -#}
+    <form class="lg-form" id="lg-settings" autocomplete="off" hidden>
+      <h2>Where daily work logs go</h2>
+      <p class="small muted">Each library with daily work logs has a <em>Daily Work Logs</em> folder; a day's log is made
+        in <code>&lt;yyyy&gt;/&lt;mm&gt;/&lt;yyyy-mm-dd&gt;/</code> under it on the day's first entry.</p>
+      <ul class="lg-sides" id="lg-sides-list"></ul>
+      <button type="button" class="tool" id="lg-side-pick">Choose a Daily Work Logs folder…</button>
+      <p class="small error" id="lg-settings-error" role="alert" hidden></p>
+    </form>
+
+    <div class="fm-list tl-list lg-list" id="lg-list" tabindex="0" role="listbox" aria-label="Log entries"></div>
+    <p class="fm-empty muted" id="lg-empty" hidden></p>
+  </section>
+
+  <aside class="fm-info glass tl-info lg-info" id="lg-info" aria-label="Entry details" tabindex="-1"></aside>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="{{ static('picker.js') }}" defer></script>
+<script src="{{ static('logs.js') }}" defer></script>
+{% endblock %}

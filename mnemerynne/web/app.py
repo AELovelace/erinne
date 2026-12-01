@@ -50,6 +50,7 @@ WEB_ROUTERS = (
     "mnemerynne.web.scratchpad:router",           # the Scratchpad page: the agents' boards, and directions to them
     "mnemerynne.web.tasklists:router",            # the Tasklists page: lists in tasks.db, one item at a time (MN-25)
     "mnemerynne.web.hitlists:router",             # the day's hit list on top of it (MN-25)
+    "mnemerynne.web.worklogs:router",             # the Logs page: work logs as views of log entries (MN-26)
     "mnemerynne.web.admin:router", "mnemerynne.web.tokens:router", "mnemerynne.web.apis:router",
     "mnemerynne.web.admin_apis:router", "mnemerynne.web.agent:router", "mnemerynne.web.m365:router",
     "mnemerynne.web.oauth:router", "mnemerynne.web.balancer:router", "mnemerynne.web.bfgguf:router",
