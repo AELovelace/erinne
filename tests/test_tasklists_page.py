@@ -299,3 +299,25 @@ def test_page_has_a_rename_action(app_client):
     assert 'data-act="rename"' in html and 'id="tl-rename-list"' in html
     js = app_client.get("/static/tasklists.js").text
     assert 'call("PATCH", "/api/tasklists/" + id' in js
+
+
+# ---------------------------------------------------- Atera sync switch (admins)
+def test_admins_switch_a_lists_atera_sync_and_others_cant(app_client, world, conn, settings):
+    _login(app_client, "alice")                                                             # not an admin
+    r = app_client.post(f"/api/tasklists/{world['work']}/atera", json={"mode": "auto"})
+    assert r.status_code == 403
+    users.create_user(conn, "boss", "password123", role="admin")
+    app_client.post("/logout")
+    _login(app_client, "boss")
+    page = app_client.get("/tasklists").text
+    assert 'data-act="atera-auto"' in page and 'data-act="atera-off"' in page               # the menu entries
+    t = S.connection(settings.db_path)
+    try:
+        r = S.set_atera(t, world["work"], "auto", who="Edith")                                # the store directly
+        assert r == {"id": world["work"], "atera": "auto", "old_atera": "off"}
+        assert S.get_list(t, world["work"])["atera"] == "auto"
+        with pytest.raises(S.StoreError):
+            S.set_atera(t, world["work"], "sometimes", who="Edith")
+        S.set_atera(t, world["work"], "off", who="Edith")
+    finally:
+        t.close()

@@ -849,6 +849,24 @@ def rename_list(tconn, list_id: int, title: str, *, who: str, user_id: int | Non
                 "heading_changed": heading_changed}
 
 
+ATERA_MODES = ("off", "propose", "auto")
+
+
+def set_atera(tconn, list_id: int, mode: str, *, who: str, user_id: int | None = None, via: str = "page") -> dict:
+    """Switch a list's Atera sync (docs/plans/tasklists.md §3.9): off, propose (changes wait for a person's OK) or
+    auto (applied straight away). Only new items get tickets made. One list-level event; returns the list."""
+    mode = (mode or "").strip().lower()
+    if mode not in ATERA_MODES:
+        raise StoreError(f"Atera sync is one of: {', '.join(ATERA_MODES)}.")
+    with _WRITE, db.transaction(tconn):
+        lst = get_list(tconn, list_id)
+        old = lst["atera"] or "off"
+        if mode != old:
+            tconn.execute("UPDATE task_lists SET atera = ? WHERE id = ?", (mode, list_id))
+            _event(tconn, list_id, None, who, user_id, via, "field", f"Atera sync: {old} → {mode}", old, mode)
+        return {"id": list_id, "atera": mode, "old_atera": old}
+
+
 def new_list_text(title: str, prefix: str, timezone_name: str = "America/Los_Angeles") -> str:
     """A new list's first text: Edith's layout (front matter, title, legend, the colour sections)."""
     return (f"---\nkind: tasklist\ncheckboxes: emoji\nprefix: {prefix}\nnext: 1\ntimezone: {timezone_name}\n---\n\n"

@@ -1845,6 +1845,7 @@
     if (act === "overview") selectNone();
     else if (act === "rename") renameOpen(true);
     else if (act === "source") location.hash = "list/" + state.listId + "/source";
+    else if (act.indexOf("atera-") === 0) setAtera(act.slice(6));
     else if (act === "export") {
       const d = state.data.get(state.listId) || listMeta(state.listId) || { title: "list" };
       const a = el("a");
@@ -1855,6 +1856,24 @@
       a.remove();
     }
   }                                                                         // Overview / Rename / Source / Export
+
+  async function setAtera(mode) {
+    try {
+      const res = await call("POST", "/api/tasklists/" + state.listId + "/atera", { mode: mode });
+      toast(res.atera === "off" ? "Atera sync is off for this list."
+        : res.atera === "auto" ? "Atera sync is on: new tasks get tickets, and changes follow them."
+        : "Atera sync proposes changes for a person to OK.");
+      await loadLists();
+      renderAll();
+    } catch (ex) { toast(ex.message, true); }
+  }                                                                         // setAtera(): POST /api/tasklists/{id}/atera (admins)
+
+  function markAteraMenu() {
+    const meta = listMeta(state.listId) || {};
+    document.querySelectorAll('#tl-list-menu [data-act^="atera-"]').forEach(function (b) {
+      b.setAttribute("aria-checked", String(b.dataset.act === "atera-" + (meta.atera || "off")));
+    });
+  }                                                                         // tick the current Atera mode in List ▾
 
   function renameOpen(show) {
     const form = $("tl-rename-list");
@@ -1964,7 +1983,7 @@
     const open = $("tl-list-menu").hidden;
     $("tl-list-menu").hidden = !open;
     this.setAttribute("aria-expanded", String(open));
-    if (open) $("tl-list-menu").querySelector("button").focus();
+    if (open) { markAteraMenu(); $("tl-list-menu").querySelector("button").focus(); }   // current Atera mode ticked
   });
   $("tl-list-menu").addEventListener("click", function (e) {
     const b = e.target.closest("button[data-act]");

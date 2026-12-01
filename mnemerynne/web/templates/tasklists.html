@@ -46,6 +46,13 @@
           <button type="button" role="menuitem" data-act="rename">Rename…</button>
           <button type="button" role="menuitem" data-act="source">Edit as text (Source)</button>
           <button type="button" role="menuitem" data-act="export">Export (.mtl.md)</button>
+          {%- if is_admin %}
+          {#- Atera sync (admins): off, propose (a person OKs each change) or auto. The current one is marked by tasklists.js. -#}
+          <div class="small muted tl-menu-label" role="presentation">Atera sync</div>
+          <button type="button" role="menuitemradio" data-act="atera-off" aria-checked="false">Off</button>
+          <button type="button" role="menuitemradio" data-act="atera-propose" aria-checked="false">Propose changes</button>
+          <button type="button" role="menuitemradio" data-act="atera-auto" aria-checked="false">Keep in sync (auto)</button>
+          {%- endif %}
         </div>
       </div>
     </div>

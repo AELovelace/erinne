@@ -1857,3 +1857,7 @@ button.tl-more { padding: .1rem .5rem; }
   .lg-row { grid-template-columns: 3.4rem minmax(0, 1fr); }
   .lg-whose button { padding-left: .4rem; padding-right: .4rem; }
 }
+
+/* Tasklists: the List ▾ menu's Atera sync choices (admins); the current one is ticked. */
+.tl-list-menu .tl-menu-label { padding: .4rem .8rem .1rem; border-top: 1px solid var(--line); }
+.tl-list-menu [aria-checked="true"]::before { content: "✓ "; }

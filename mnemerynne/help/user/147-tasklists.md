@@ -50,6 +50,14 @@ to rename the list's file in Files to `<title>.mtl.md` as well; its file ID stay
 open it by ID keep working. A title can't have `/` or `\` in it. The rename shows in the list's history but can't be
 undone there: rename it back instead. Agents use the connector's `rename_tasklist` tool.
 
+## Atera sync (admins)
+
+A list can follow its tasks into Atera's Automated Tickets: **List ▾ → Atera sync** (admins only) switches it
+**Off**, to **Propose changes** (each change waits for a person's OK) or to **Keep in sync (auto)**. When it's on, a
+new task gets a ticket (older tasks don't: Health lists the ones without one, for a manual check), steps become
+ticket notes, recolouring changes the priority and ticking closes the ticket. The task's 🎫 field shows its ticket.
+Before switching it on, an admin sets up the Atera API in Access → APIs (see the admin help on internal APIs).
+
 ## Today's hit list
 
 **🎯 Today's hit list** is your plan for the day, with a bar showing how many rows are done. A row that points at a

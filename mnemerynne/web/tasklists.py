@@ -364,6 +364,23 @@ def rename_list(list_id: int, body: RenameListBody, user=Depends(api_user), conn
         return {**out, "file_name": file_name}
 
 
+class AteraBody(BaseModel):
+    mode: str = Field(..., max_length=10)                   # off / propose / auto
+
+
+@router.post("/api/tasklists/{list_id}/atera")
+def set_list_atera(list_id: int, body: AteraBody, request: Request, user=Depends(api_user), conn=Depends(get_db)):
+    """Switch a list's Atera sync (MN-25 follow-up: until now only SQL could). Mnemerynne admins only."""
+    if not is_admin(request, conn, user):
+        raise HTTPException(403, "Only Mnemerynne's admins can switch a list's Atera sync.")
+    with _tasks(conn) as t:
+        _list_for(conn, t, user["id"], list_id, write=True)
+        try:
+            return S.set_atera(t, list_id, body.mode, who=_who(user), user_id=user["id"])
+        except S.StoreError as exc:
+            raise _refuse(exc) from None
+
+
 @router.get("/api/tasklists/{list_id}/health")
 def list_health(list_id: int, user=Depends(api_user), conn=Depends(get_db)):
     with _tasks(conn) as t:
