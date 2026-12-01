@@ -84,3 +84,50 @@
   foldSides();
   narrow.addEventListener("change", foldSides);
 })();
+
+/* The morning hit-list notice (docs/plans/tasklists.md §3.8, MN-25): the first page you open each day with open
+   rows on today's hit list shows one card in the notices area; "Got it" or opening the list keeps it away until
+   tomorrow. The count comes from the 🎯 badge the server drew (_nav.html), so nothing is fetched here. */
+(function () {
+  "use strict";
+  const badge = document.getElementById("nav-hitlist");
+  const host = document.getElementById("notices");
+  if (!badge || !host) return;
+  const open = Number(badge.dataset.open || 0);
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "America/Los_Angeles" });   // yyyy-mm-dd
+  const key = "erynne.hitlistNotice";
+  let seen = "";
+  try { seen = localStorage.getItem(key) || ""; } catch (e) { /* private mode: show it */ }
+  if (!open || seen === today || location.pathname === "/tasklists") return;
+  const card = document.createElement("div");
+  card.className = "notice glass hitlist-notice";
+  const head = document.createElement("div");
+  head.className = "notice-head";
+  const icon = document.createElement("span");
+  icon.className = "notice-icon";
+  icon.textContent = "🎯";
+  const title = document.createElement("strong");
+  title.textContent = "Your hit list for today: " + open + (open === 1 ? " thing left" : " things left");
+  head.append(icon, title);
+  const foot = document.createElement("div");
+  foot.className = "notice-actions";
+  function dismiss() {
+    try { localStorage.setItem(key, today); } catch (e) { /* fine */ }
+    card.remove();
+    if (!host.childElementCount) host.hidden = true;
+  }
+  const go = document.createElement("a");
+  go.className = "small";
+  go.href = "/tasklists#hitlist";
+  go.textContent = "Open it";
+  go.addEventListener("click", dismiss);
+  const ok = document.createElement("button");
+  ok.type = "button";
+  ok.className = "small";
+  ok.textContent = "Got it";
+  ok.addEventListener("click", dismiss);
+  foot.append(go, ok);
+  card.append(head, foot);
+  host.appendChild(card);
+  host.hidden = false;
+})();

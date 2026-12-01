@@ -191,8 +191,14 @@ def make_templates(app: FastAPI) -> Jinja2Templates:
             nav_proposals = conn.execute("SELECT COUNT(*) FROM agent_proposals WHERE user_id = ? AND status = 'pending' "
                                          "AND (expires_at IS NULL OR expires_at > datetime('now'))",   # not ones past their time
                                          (user_id,)).fetchone()[0]
+            # Today's hit list (MN-25): open rows for the 🌸 badge and the morning notice; 0 before tasks.db exists.
+            try:
+                from mnemerynne import hitlists as hitlists_mod, tasklists_store
+                nav_hitlist = hitlists_mod.open_count(conn, user_id, tasklists_store.today_in("America/Los_Angeles"))
+            except sqlite3.Error:
+                nav_hitlist = 0
             return out | {"nav_unread": messages_mod.unread_count(conn, user_id) + unread_rooms["mentions"] + unread_rooms["dms"],
-                    "nav_proposals": nav_proposals,
+                    "nav_proposals": nav_proposals, "nav_hitlist": nav_hitlist,
                     "has_rooms": rooms_mod.enabled(conn), "has_media": media_mod.enabled(conn) and media_mod.may_use(conn, user, app.state.directory),
                     "has_screens": media_mod.enabled(conn) and media_screens.may_use(conn, user, app.state.directory),
                     "message_max_chars": messages_mod.MAX_CHARS,

@@ -7,8 +7,8 @@ import signal
 import sqlite3
 import time
 
-from mnemerynne import (db, directory, editing, fs, health, jobs, lumipet, m365, proposals, retention, share,
-                        sharepoint, sync)
+from mnemerynne import (db, directory, editing, fs, health, hitlists, jobs, lumipet, m365, proposals, retention, share,
+                        sharepoint, sync, tasklists_atera, tasklists_files)
 from mnemerynne.clients.embed import Embedder
 from mnemerynne.config import Settings
 from mnemerynne.ingest import parts as upload_parts
@@ -121,6 +121,8 @@ def run(settings: Settings, *, once: bool = False, poll_seconds: float = 2.0) ->
     last_scan = 0.0
     last_m365 = 0.0
     last_pets, pet_cursor = 0.0, 0
+    last_hitlists = 0.0
+    last_atera = 0.0
     try:
         while not stopping:
             did_work = run_one(conn, settings, embedder)
@@ -157,6 +159,32 @@ def run(settings: Settings, *, once: bool = False, poll_seconds: float = 2.0) ->
                     if conn.in_transaction:
                         conn.execute("ROLLBACK")
                     log.exception("Lumi Pet reminders failed")
+            if time.monotonic() - last_hitlists > 60:  # hit lists: the day's open rows carry over at 22:30 PT
+                last_hitlists = time.monotonic()
+                try:
+                    with db.table_connection(conn, "tasks", "hit_lists") as tasks:
+                        if tasks is not None:
+                            carried = hitlists.sweep(tasks)
+                            for hit_id in carried:          # both days' files: today's ↪ marks, tomorrow's rows
+                                tasklists_files.carried_files(conn, settings, tasks, hit_id)
+                            exported = tasklists_files.export_all(conn, settings, tasks)   # after 23:00 PT, once
+                            if exported:
+                                log.info("Exported %d task list(s) for tonight's snapshot.", exported)
+                            if carried:
+                                log.info("Carried hit lists over to the next day: %s.",
+                                         ", ".join(f"#{k} ({n} rows)" for k, n in carried.items()))
+                except Exception:  # never let a carry-over stop ingestion
+                    log.exception("Hit list carry-over failed")
+            if time.monotonic() - last_atera > 180:     # task lists → Atera tickets, both ways (MN-25 §3.9)
+                last_atera = time.monotonic()
+                try:
+                    with db.table_connection(conn, "tasks", "atera_outbox") as tasks:
+                        if tasks is not None:
+                            synced = tasklists_atera.sync(conn, settings, tasks)
+                            if synced.get("errors"):
+                                log.warning("Atera sync: %s", "; ".join(str(e) for e in synced["errors"][:5]))
+                except Exception:  # never let the sync stop ingestion
+                    log.exception("Atera sync failed")
             if time.monotonic() - last_recover > 300:
                 jobs.recover_stale(conn, settings.job_stale_minutes)
                 last_recover = time.monotonic()

@@ -243,6 +243,58 @@
     {
       "name": "propose_api_action",
       "description": "Propose a change in an internal system (you apply it)"
+    },
+    {
+      "name": "list_tasklists",
+      "description": "List the task lists you can see"
+    },
+    {
+      "name": "list_tasks",
+      "description": "Open tasks across your lists, today first"
+    },
+    {
+      "name": "get_task",
+      "description": "Read one task by its ID (W-58)"
+    },
+    {
+      "name": "add_task",
+      "description": "Add a task with the next free ID"
+    },
+    {
+      "name": "update_task",
+      "description": "Recolour, retitle or set a task's fields"
+    },
+    {
+      "name": "add_step",
+      "description": "Add a Steps taken line to a task"
+    },
+    {
+      "name": "tick_task",
+      "description": "Tick a task done"
+    },
+    {
+      "name": "reopen_task",
+      "description": "Open a ticked task again"
+    },
+    {
+      "name": "claim_task",
+      "description": "Claim a task for work, or release it"
+    },
+    {
+      "name": "export_tasklist",
+      "description": "A whole task list as .mtl.md text"
+    },
+    {
+      "name": "get_hit_list",
+      "description": "Read your hit list for a day"
+    },
+    {
+      "name": "add_to_hit_list",
+      "description": "Add a row to a day's hit list"
+    },
+    {
+      "name": "update_hit_list",
+      "description": "Tick or change a hit-list row"
     }
   ],
   "user_config": {

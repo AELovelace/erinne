@@ -19,6 +19,7 @@
 {%- set nav_tabs = [
   ('chat', '/', 'Ask', true),
   ('files', '/files', 'Files', true),
+  ('tasklists', '/tasklists', 'Tasklists', true),
   ('wiki', '/wiki', 'Wiki', true),
   ('media', '/media', 'Media', has_media),
   ('remote', '/remote', 'Remote', has_remote),
@@ -38,6 +39,7 @@
     {%- set brand_glitch = true %}{# the name glitches now and then (erynne.css .brand-glitch) #}
     <span class="brand-name">{% include "_brand.html" %}</span><span class="nav-caret" aria-hidden="true">▾</span>
     {%- if nav_proposals %}<span class="badge unread" title="{{ nav_proposals }} proposals waiting for you">{{ nav_proposals }}</span>{% endif %}
+    {%- if nav_hitlist %}<span class="badge hitlist" id="nav-hitlist" data-open="{{ nav_hitlist }}" title="{{ nav_hitlist }} left on today's hit list">🎯 {{ nav_hitlist }}</span>{% endif %}
   </button>
   {% if ns.current %}<strong class="nav-title">{{ ns.current }}</strong>{% endif %}
   <div class="bar-right">
@@ -59,9 +61,13 @@
   <div class="nav-more" id="nav-more">
     <span class="muted nav-who">{{ user.username }}{% if is_admin %} · admin{% endif %}</span>
     <nav class="tabs" aria-label="Pages">
+      {%- if nav_hitlist is defined %}
+      <a href="/tasklists#hitlist" class="nav-hitlist">🎯 Today's hit list{% if nav_hitlist %} <span class="badge hitlist" title="{{ nav_hitlist }} left today">{{ nav_hitlist }}</span>{% endif %}</a>
+      {%- endif %}
       {%- for key, href, label, shown in nav_tabs if shown %}
       <a href="{{ href }}" {% if active == key %}aria-current="page"{% endif %}>{{ label }}
-        {%- if key == 'proposals' and nav_proposals %} <span class="badge unread" title="{{ nav_proposals }} waiting for you">{{ nav_proposals }}</span>{% endif %}</a>
+        {%- if key == 'proposals' and nav_proposals %} <span class="badge unread" title="{{ nav_proposals }} waiting for you">{{ nav_proposals }}</span>{% endif %}
+        {%- if key == 'tasklists' and nav_hitlist %} <span class="badge hitlist" title="{{ nav_hitlist }} left on today's hit list">{{ nav_hitlist }}</span>{% endif %}</a>
       {%- endfor %}
     </nav>
     <a class="help-link" href="/help" target="_blank" rel="noopener">Help</a>

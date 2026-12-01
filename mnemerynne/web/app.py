@@ -48,6 +48,8 @@ WEB_ROUTERS = (
     "mnemerynne.web.files:router", "mnemerynne.web.chat:router", "mnemerynne.web.memories:router",
     "mnemerynne.web.shares:router", "mnemerynne.web.shares:links_router",   # Files' Share button, /s/ links
     "mnemerynne.web.scratchpad:router",           # the Scratchpad page: the agents' boards, and directions to them
+    "mnemerynne.web.tasklists:router",            # the Tasklists page: lists in tasks.db, one item at a time (MN-25)
+    "mnemerynne.web.hitlists:router",             # the day's hit list on top of it (MN-25)
     "mnemerynne.web.admin:router", "mnemerynne.web.tokens:router", "mnemerynne.web.apis:router",
     "mnemerynne.web.admin_apis:router", "mnemerynne.web.agent:router", "mnemerynne.web.m365:router",
     "mnemerynne.web.oauth:router", "mnemerynne.web.balancer:router", "mnemerynne.web.bfgguf:router",

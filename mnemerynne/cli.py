@@ -53,6 +53,21 @@ def cmd_check_orphans(args):
         print(f"Removed {count} row(s) from {where}.")
 
 
+def cmd_tasklists_move(args):
+    """The one-shot move of task lists and hit lists into tasks.db (tasklists_move; docs/plans/tasklists.md §2.5)."""
+    from mnemerynne import tasklists_move, users
+
+    conn = _connect()
+    user = users.get_user(conn, args.user)
+    if user is None:
+        raise SystemExit(f"No user {args.user!r}.")
+    report = tasklists_move.move(conn, get_settings(), list_files=args.list or [], hit_list_files=args.hit_list or [],
+                                 user_id=user["id"], dry_run=args.dry_run)
+    print(("DRY RUN (nothing changed): " if args.dry_run else "") + "\n".join(report.lines()))
+    if report.failed:
+        raise SystemExit(1)
+
+
 def cmd_move_back(args):
     """A phase's tables back into core for the code before it (db.move_back): the B-to-A step of an A/B test."""
     from mnemerynne import backup
@@ -792,6 +807,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("move-back", help="Put a feature's tables back into core, for older code (stop the services first)")
     p.add_argument("feature", choices=sorted(db.FEATURE_DBS), help="Which feature file, e.g. games")
     p.set_defaults(func=cmd_move_back)
+    p = sub.add_parser("tasklists-move", help="Move task lists and hit lists (by file ID) into tasks.db as live lists")
+    p.add_argument("--user", required=True, help="Who moves them (their permissions; the hit lists become theirs)")
+    p.add_argument("--list", type=int, action="append", help="A task list file's ID (repeat; COMPLETE/CHANGELOG too)")
+    p.add_argument("--hit-list", type=int, action="append", help="A hit list file's ID (repeat)")
+    p.add_argument("--dry-run", action="store_true", help="Only check each file reads in and back out unchanged")
+    p.set_defaults(func=cmd_tasklists_move)
     p = sub.add_parser("serve", help="Run the web app (or, with --service, one feature of it as its own process)")
     p.add_argument("--service", help="Serve only this feature (mnemerynne/services/registry.py); see "
                                      "deploy/linux/README.md")

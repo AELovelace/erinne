@@ -34,7 +34,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from mnemerynne import fs, jobs, permissions, share
+from mnemerynne import db, fs, jobs, permissions, share
 from mnemerynne.config import Settings
 from mnemerynne.db import folder_derived, transaction
 from mnemerynne.ingest import store
@@ -67,6 +67,32 @@ ASSISTANTS = {"claude": "Claude", "erynne": "Erynne"}
 # A file open in the ONLYOFFICE editor (office.py, table office_sessions) is locked against every other writer, like
 # a ~$ lock on the share, while the Document Server has said someone has it open within this many hours.
 OFFICE_LOCK_HOURS = 12
+
+
+def is_live_tasklist(conn: sqlite3.Connection, file_id: int) -> bool:
+    """Whether this file is a task list (or a hit list) kept by tasks.db (docs/plans/tasklists.md, MN-25): its
+    text is written there, one item at a time, and is not edited as text."""
+    for table in ("task_lists", "hit_lists"):
+        try:
+            if conn.execute(f"SELECT 1 FROM {table} WHERE file_id = ?", (file_id,)).fetchone():
+                return True
+            continue
+        except sqlite3.OperationalError:
+            pass                                       # not attached to this connection (opened before tasks.db)
+        with db.table_connection(conn, "tasks", table) as tasks:   # tasks.db itself, when it exists
+            if tasks is not None and tasks.execute(f"SELECT 1 FROM {table} WHERE file_id = ?",
+                                                   (file_id,)).fetchone():
+                return True
+    return False
+
+
+def _tasklist_lock(conn: sqlite3.Connection, row: sqlite3.Row, tasklist_write: bool) -> None:
+    """Refuse a text save of a live task list: Edith's rule (2026-12-01) is that lists change one item at a time
+    through the Tasklists page or the task tools, which write the file themselves (write-through)."""
+    if tasklist_write or not is_live_tasklist(conn, row["id"]):
+        return
+    raise EditForbidden(f"“{row['display_name']}” is a live task list. Change it on the Tasklists page, or with the "
+                        f"task tools (get_task, add_step, tick_task, update_task, add_task), not as text.")
 
 
 def _office_lock(conn: sqlite3.Connection, row: sqlite3.Row, via: str) -> None:
@@ -412,7 +438,8 @@ def version_path(settings: Settings, rel_path: str) -> Path:
 
 def replace_content(conn: sqlite3.Connection, settings: Settings, file_id: int, data: bytes, *,
                     expected: str | None, actor_id: int, via: str, summary: str,
-                    token_id: int | None = None, edited_via: str | None = None) -> str:
+                    token_id: int | None = None, edited_via: str | None = None,
+                    tasklist_write: bool = False) -> str:
     """Give a file new content, keeping the old as a version. `expected` is the
     version the change was made from (None: whatever is there now). Returns
     the new version. Callers check permission first."""
@@ -431,6 +458,7 @@ def replace_content(conn: sqlite3.Connection, settings: Settings, file_id: int, 
         raise EditConflict(f"“{row['display_name']}” is open in Word or Excel by someone right now. "
                            f"Try again once they've closed it.")
     _office_lock(conn, row, via)                                               # open in the browser Office editor?
+    _tasklist_lock(conn, row, tasklist_write)                                  # a live task list: not as text
     if len(data) > settings.edit_max_bytes:
         raise EditError(f"The result would be over {settings.edit_max_bytes // (1024 * 1024)} MB.")
     new_sha = sha256(data)
@@ -520,6 +548,7 @@ def replace_from_path(conn: sqlite3.Connection, settings: Settings, file_id: int
             raise EditConflict(f"“{row['display_name']}” is open in Word or Excel by someone right now. "
                                f"Try again once they've closed it.")
         _office_lock(conn, row, via)                                           # open in the browser Office editor?
+        _tasklist_lock(conn, row, False)                                       # a live task list: not as text
         if new_sha == current_sha:
             return current_sha                         # nothing changed: no version, no new blob
         ext = PurePosixPath(row["display_name"]).suffix.lower()

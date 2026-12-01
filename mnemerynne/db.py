@@ -153,6 +153,11 @@ FEATURE_DBS: dict[str, FeatureDb] = {f.name: f for f in (
     FeatureDb("sync", moves=("sync_roots", "sync_uploads"),
               user_columns=(("sync_roots", "user_id"), ("sync_uploads", "user_id")),
               folder_null_columns=(("sync_roots", "folder_id"),)),
+    # Tasklists (tasklists.py, tasklists_store.py; docs/plans/tasklists.md, MN-25): born in tasks.db, nothing moves.
+    # A list outlives the person who made it, and a change keeps its stamp name when the account goes.
+    FeatureDb("tasks",
+              user_null_columns=(("task_lists", "created_by"), ("task_events", "user_id"), ("task_claims", "user_id")),
+              folder_null_columns=(("task_lists", "folder_id"),)),
 )}
 
 
