@@ -455,9 +455,16 @@ def entries(tconn, *, library_id: int | None = None, library_ids: list[int] | No
     return [entry(tconn, r["id"]) for r in rows]
 
 
+def _plain_preview(text: str) -> str:
+    """Text for a short preview: bold/italic marks out, but code spans and underscores inside words kept. (It used to
+    drop every * ` _, so `who_note` read "whonote" and Lumis thought their text had been eaten: MN-26 feedback.)"""
+    text = re.sub(r"\*\*|__", "", text)                                   # **bold** and __bold__
+    return re.sub(r"(?<![\w*])\*(?=\S)|(?<=\S)\*(?![\w*])|(?<!\w)_(?=\S)|(?<=\S)_(?!\w)", "", text)   # *italic*, _italic_
+
+
 def summary(found: dict, *, length: int = 160) -> dict:
     """An entry in a few fields, for tool answers that shouldn't cost the whole text (P4)."""
-    body = " ".join(re.sub(r"[*`_]", "", found.get("body") or "").split())
+    body = " ".join(_plain_preview(found.get("body") or "").split())
     out = {"id": found["id"], "at": found["at"], "day": found["day"], "who": found["who"], "title": found["title"],
            "refs": found["refs"], "tested": found["tested"], "revision": found["revision"],
            "text": body[:length] + ("…" if len(body) > length else "")}

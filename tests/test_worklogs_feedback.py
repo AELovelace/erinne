@@ -175,3 +175,13 @@ def test_the_repair_fixes_an_old_import_without_changing_a_byte(tconn, monkeypat
     assert not first["body"].startswith("- ")
     again = R.repair(tconn)                                                   # running it twice changes nothing more
     assert all(b["folded"] == b["retimed"] == b["renamed"] == b["other"] == 0 for b in again.books)
+
+
+def test_the_short_summary_keeps_code_spans_and_underscores():
+    # MN-26 feedback: summaries dropped every * ` _, so `who_note` read "whonote" and the text looked eaten.
+    found = {"id": 1, "at": None, "day": "2026-12-01", "who": "Lumi", "title": "t", "refs": [], "tested": None,
+             "revision": 0, "body": "**Tested:** kept in `who_note` and `log_change`, *(Edith)* snake_case",
+             "placements": []}
+    text = L.summary(found)["text"]
+    assert "`who_note`" in text and "`log_change`" in text and "snake_case" in text
+    assert "**" not in text and "(Edith)" in text
