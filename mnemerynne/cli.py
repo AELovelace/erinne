@@ -98,6 +98,7 @@ def cmd_worklogs_repair(args):
         tconn = sqlite3.connect(":memory:", isolation_level=None)
         tconn.row_factory = sqlite3.Row
         live.backup(tconn)
+        tconn.execute("PRAGMA foreign_keys = ON")                     # like the live database
     report = worklogs_repair.repair(tconn, book_ids=args.book or None)
     print(("DRY RUN (nothing changed): " if args.dry_run else "") + "\n".join(report.lines()))
     live.close()

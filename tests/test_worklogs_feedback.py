@@ -163,6 +163,7 @@ def test_the_repair_fixes_an_old_import_without_changing_a_byte(tconn, monkeypat
     assert any(e["title"] in ("Tested:", "Tested") for e in old)              # the bug, reproduced
     assert any((e["at"] or "").endswith("T16:00:00Z") for e in old)          # the "16:00Z poll" in its text
 
+    tconn.execute("PRAGMA foreign_keys = OFF")              # like a dry-run copy: no cascades to lean on
     report = R.repair(tconn)
     assert not report.failed and report.books[0]["same"]
     assert L.export(tconn, book) == DAY                                       # the log's text didn't move a byte

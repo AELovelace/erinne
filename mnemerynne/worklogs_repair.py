@@ -71,7 +71,9 @@ def _fold(tconn, book_id: int) -> int:
                 for ref in tconn.execute("SELECT ref FROM log_refs WHERE entry_id = ?", (row["entry_id"],)):
                     tconn.execute("INSERT OR IGNORE INTO log_refs(entry_id, ref, position) VALUES (?, ?, 99)",
                                   (above["entry_id"], ref["ref"]))
-                tconn.execute("DELETE FROM log_entries WHERE id = ?", (row["entry_id"],))   # cascades its placement
+                for table in ("log_placements", "log_refs", "log_links", "log_changes"):   # don't rely on a cascade:
+                    tconn.execute(f"DELETE FROM {table} WHERE entry_id = ?", (row["entry_id"],))   # a copy may not
+                tconn.execute("DELETE FROM log_entries WHERE id = ?", (row["entry_id"],))        # have foreign keys on
                 above = dict(above, markdown=markdown, tail=row["tail"], tail_lines=row["tail_lines"])
                 folded += 1
                 continue
