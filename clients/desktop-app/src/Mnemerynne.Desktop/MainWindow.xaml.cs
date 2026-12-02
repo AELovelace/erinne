@@ -320,10 +320,11 @@ public partial class MainWindow : Window
 
     // ============================================================ the two menus: pages and ⚙
     /// <summary>One line of the pages menu, as the site's own (hidden) flower menu has it.</summary>
-    private sealed record NavLink(string Href, string Label, bool Current, string Badge);
+    private sealed record NavLink(string Href, string Label, bool Current, string Badge, string BadgeKind = "");   // kind: "hitlist", "unread" or ""
 
     /// <summary>What the pages menu shows: the site's links, Messages (and its unread count), Help.</summary>
-    private sealed record NavInfo(List<NavLink> Tabs, string? Help, string? MessagesHref, bool MessagesButton, string Unread);
+    private sealed record NavInfo(List<NavLink> Tabs, string? Help, string? MessagesHref, bool MessagesButton, string Unread,
+                                  int Hitlist = 0);   // Hitlist: what's left on today's hit list (the site bar's 🎯 badge)
 
     /// <summary>
     /// Runs in the showing tab: reads the site's own pages menu (_nav.html #nav-more, hidden in the app by
@@ -338,13 +339,15 @@ public partial class MainWindow : Window
             href: a.href,
             label: [...a.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent).join('').trim(),
             current: a.getAttribute('aria-current') === 'page',
-            badge: (a.querySelector('.badge')?.textContent || '').trim() }));
+            badge: (a.querySelector('.badge')?.textContent || '').trim(),
+            badgeKind: a.querySelector('.badge.hitlist') ? 'hitlist' : a.querySelector('.badge.unread') ? 'unread' : '' }));
           const notify = q('#notify-button');
           const unread = q('#nav-unread');
           return JSON.stringify({ tabs, help: more.querySelector('.help-link')?.href || null,
             messagesHref: notify && notify.tagName === 'A' ? notify.href : null,
             messagesButton: !!notify && notify.tagName === 'BUTTON',
-            unread: unread && !unread.hidden ? unread.textContent.trim() : '' });
+            unread: unread && !unread.hidden ? unread.textContent.trim() : '',
+            hitlist: Number(q('#nav-hitlist')?.dataset.open || 0) });
         })()
         """;
 
@@ -374,11 +377,16 @@ public partial class MainWindow : Window
                 // not the menu we know: keep the last one
             }
         }
-        // The badge on the name: unread messages plus proposals waiting (the site's flower showed these).
-        var count = (int.TryParse(_nav?.Unread, out var u) ? u : 0)
-                    + (_nav?.Tabs.Sum(t => int.TryParse(t.Badge, out var b) ? b : 0) ?? 0);
+        // The badges on the name, as the site's bar has them: unread messages + proposals waiting, then "🎯 N" for
+        // today's hit list (its own badge, never added to the first: two menu links carry it).
+        var badges = _nav?.Tabs.Select(t => (t.Badge, t.BadgeKind)).ToList() ?? [];
+        var count = NavBadges.Total(_nav?.Unread, badges);
         NavBadge.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
         NavBadgeText.Text = count > 99 ? "99+" : count.ToString();
+        var hit = NavBadges.HitList(_nav?.Hitlist ?? 0, badges);
+        HitBadge.Visibility = hit > 0 ? Visibility.Visible : Visibility.Collapsed;
+        HitBadgeText.Text = "🎯 " + (hit > 99 ? "99+" : hit.ToString());
+        HitBadge.ToolTip = $"{hit} left on today's hit list";
     }
 
     /// <summary>A menu in Erynne's look (App.xaml), using this window's theme colours.</summary>

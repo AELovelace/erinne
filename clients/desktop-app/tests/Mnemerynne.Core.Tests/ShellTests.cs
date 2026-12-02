@@ -238,3 +238,28 @@ public class TabGroupTests
         Assert.True(Assert.Single(back.Groups).Collapsed);
     }
 }
+
+public class NavBadgeTests
+{
+    [Theory]
+    [InlineData("3", 3)]
+    [InlineData("🎯 12", 12)]
+    [InlineData("", 0)]
+    [InlineData(null, 0)]
+    public void A_badge_s_number_is_read_past_its_icon(string? text, int n) => Assert.Equal(n, NavBadges.Number(text));
+
+    [Fact]
+    public void The_hit_list_gets_its_own_badge_counted_once_though_two_links_show_it()
+    {
+        // As _nav.html sends it: "🎯 Today's hit list" 4, Proposals 2, Tasklists 4 (the same hit list), 1 unread.
+        (string, string)[] menu = [("4", "hitlist"), ("", ""), ("2", "unread"), ("4", "hitlist")];
+        Assert.Equal(1 + 2, NavBadges.Total("1", menu));               // messages + proposals only
+        Assert.Equal(4, NavBadges.HitList(0, menu));                   // once, not 8
+        Assert.Equal(5, NavBadges.HitList(5, menu));                   // the bar's own count wins when there is one
+        Assert.Equal(0, NavBadges.HitList(0, [("2", "unread")]));      // no hit list: no 🎯 badge
+    }
+
+    [Fact]
+    public void Without_a_hit_list_the_badges_add_up_as_before() =>
+        Assert.Equal(5, NavBadges.Total("", [("2", "unread"), ("3", "")]));
+}
