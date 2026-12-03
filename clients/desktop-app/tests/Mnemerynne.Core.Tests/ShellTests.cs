@@ -5,14 +5,14 @@ namespace Mnemerynne.Core.Tests;
 /// <summary>The window's rules: links, tabs, sessions, profiles, versions, sign-in.</summary>
 public class ShellTests
 {
-    private static readonly Uri Server = new("https://erynne.eternalhotels.com");
+    private static readonly Uri Server = new("https://yourinstance.com");
 
     [Theory]
-    [InlineData("https://erynne.eternalhotels.com/files", false, LinkTarget.SameTab)]
-    [InlineData("https://erynne.eternalhotels.com/wiki/Home", true, LinkTarget.NewTab)]       // Ctrl+click, _blank
-    [InlineData("https://ERYNNE.eternalhotels.com/help", true, LinkTarget.NewTab)]            // host case doesn't matter
-    [InlineData("http://erynne.eternalhotels.com/files", false, LinkTarget.External)]         // another scheme: not us
-    [InlineData("https://erynne.eternalhotels.com:8443/files", false, LinkTarget.External)]   // another port: not us
+    [InlineData("https://yourinstance.com/files", false, LinkTarget.SameTab)]
+    [InlineData("https://yourinstance.com/wiki/Home", true, LinkTarget.NewTab)]       // Ctrl+click, _blank
+    [InlineData("https://YOURINSTANCE.com/help", true, LinkTarget.NewTab)]            // host case doesn't matter
+    [InlineData("http://yourinstance.com/files", false, LinkTarget.External)]         // another scheme: not us
+    [InlineData("https://yourinstance.com:8443/files", false, LinkTarget.External)]   // another port: not us
     [InlineData("https://example.com/", false, LinkTarget.External)]
     [InlineData("https://example.com/", true, LinkTarget.External)]
     [InlineData("https://login.microsoftonline.com/common/oauth2", false, LinkTarget.SameTab)]  // M365 linking
@@ -72,12 +72,12 @@ public class ShellTests
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "tabs.json");
         new TabSession
         {
-            Tabs = [new SavedTab("https://erynne.eternalhotels.com/files"), new SavedTab("https://evil.example/"),
-                    new SavedTab("https://erynne.eternalhotels.com/wiki")],
+            Tabs = [new SavedTab("https://yourinstance.com/files"), new SavedTab("https://evil.example/"),
+                    new SavedTab("https://yourinstance.com/wiki")],
             Active = 2,
         }.Save(path);
         var back = TabSession.Load(path, Server);
-        Assert.Equal(["https://erynne.eternalhotels.com/files", "https://erynne.eternalhotels.com/wiki"], back.Tabs.Select(t => t.Url));
+        Assert.Equal(["https://yourinstance.com/files", "https://yourinstance.com/wiki"], back.Tabs.Select(t => t.Url));
         Assert.Equal(1, back.Active);                        // clamped into the list that's left
     }
 
@@ -87,14 +87,14 @@ public class ShellTests
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".json");
         File.WriteAllText(path, "{not json");
         var fresh = TabSession.Load(path, Server);
-        Assert.Equal("https://erynne.eternalhotels.com/", Assert.Single(fresh.Tabs).Url);
+        Assert.Equal("https://yourinstance.com/", Assert.Single(fresh.Tabs).Url);
     }
 
     [Theory]
-    [InlineData("erynne.eternalhotels.com", "https://erynne.eternalhotels.com")]
-    [InlineData("https://erynne.eternalhotels.com/files?x=1", "https://erynne.eternalhotels.com")]
+    [InlineData("yourinstance.com", "https://yourinstance.com")]
+    [InlineData("https://yourinstance.com/files?x=1", "https://yourinstance.com")]
     [InlineData("http://localhost:8000", "http://localhost:8000")]          // a dev server on this computer
-    [InlineData("http://erynne.eternalhotels.com", null)]                   // plain http elsewhere: refused
+    [InlineData("http://yourinstance.com", null)]                   // plain http elsewhere: refused
     [InlineData("ftp://x", null)]
     [InlineData("", null)]
     public void Server_addresses_are_cleaned_up(string typed, string? expected) =>
@@ -105,7 +105,7 @@ public class ShellTests
     {
         ProfileStore.Root = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         var store = new ProfileStore();
-        var work = new Profile { Server = "https://erynne.eternalhotels.com", Name = "Mnemerynne" };
+        var work = new Profile { Server = "https://yourinstance.com", Name = "Mnemerynne" };
         var home = new Profile { Server = "https://beepsquad.wtf", Name = "Sad Girls Club", DriveLibraries = [3, 7] };
         store.Profiles.AddRange([work, home]);
         store.Default = home.Id;
@@ -161,17 +161,17 @@ public class ShellTests
 public class TabKindTests
 {
     [Theory]
-    [InlineData("https://erynne.eternalhotels.com/", TabKind.Place)]
-    [InlineData("https://erynne.eternalhotels.com/files#c=3&f=12", TabKind.Place)]
-    [InlineData("https://erynne.eternalhotels.com/automations", TabKind.Place)]
-    [InlineData("https://erynne.eternalhotels.com/wiki", TabKind.Place)]
-    [InlineData("https://erynne.eternalhotels.com/files/7391/view", TabKind.Document)]     // a Markdown file
-    [InlineData("https://erynne.eternalhotels.com/files/7538/inline", TabKind.Document)]   // a spreadsheet's preview
-    [InlineData("https://erynne.eternalhotels.com/files/12/pdf", TabKind.Document)]
-    [InlineData("https://erynne.eternalhotels.com/edit/7391", TabKind.Document)]
-    [InlineData("https://erynne.eternalhotels.com/wiki/7370", TabKind.Document)]           // a wiki page
-    [InlineData("https://erynne.eternalhotels.com/help/user/desktop-app", TabKind.Document)]
-    [InlineData("https://erynne.eternalhotels.com/files/zip/abc", TabKind.Place)]          // not one file
+    [InlineData("https://yourinstance.com/", TabKind.Place)]
+    [InlineData("https://yourinstance.com/files#c=3&f=12", TabKind.Place)]
+    [InlineData("https://yourinstance.com/automations", TabKind.Place)]
+    [InlineData("https://yourinstance.com/wiki", TabKind.Place)]
+    [InlineData("https://yourinstance.com/files/7391/view", TabKind.Document)]     // a Markdown file
+    [InlineData("https://yourinstance.com/files/7538/inline", TabKind.Document)]   // a spreadsheet's preview
+    [InlineData("https://yourinstance.com/files/12/pdf", TabKind.Document)]
+    [InlineData("https://yourinstance.com/edit/7391", TabKind.Document)]
+    [InlineData("https://yourinstance.com/wiki/7370", TabKind.Document)]           // a wiki page
+    [InlineData("https://yourinstance.com/help/user/desktop-app", TabKind.Document)]
+    [InlineData("https://yourinstance.com/files/zip/abc", TabKind.Place)]          // not one file
     public void Tabs_know_which_side_they_belong_on(string url, TabKind kind) => Assert.Equal(kind, TabKinds.KindOf(url));
 
     [Fact]
@@ -225,11 +225,11 @@ public class TabGroupTests
     public void Groups_round_trip_and_unknown_groups_are_dropped()
     {
         var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "tabs.json");
-        var server = new Uri("https://erynne.eternalhotels.com");
+        var server = new Uri("https://yourinstance.com");
         new TabSession
         {
-            Tabs = [new SavedTab("https://erynne.eternalhotels.com/files/1/view", "a.md", "g1"),
-                    new SavedTab("https://erynne.eternalhotels.com/files/2/view", "b.md", "gone")],
+            Tabs = [new SavedTab("https://yourinstance.com/files/1/view", "a.md", "g1"),
+                    new SavedTab("https://yourinstance.com/files/2/view", "b.md", "gone")],
             Groups = [new SavedGroup("g1", "Budget", "#FF2E97", Collapsed: true)],
         }.Save(path);
         var back = TabSession.Load(path, server);

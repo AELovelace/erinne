@@ -23,7 +23,7 @@ public sealed class LinkRouter
     // Microsoft's sign-in, which Preferences → Microsoft 365 goes through and then comes back to the server.
     private static readonly string[] SignInHosts = ["login.microsoftonline.com", "login.live.com", "login.microsoft.com"];
 
-    private readonly Uri _server;   // the profile's server, e.g. https://erynne.eternalhotels.com
+    private readonly Uri _server;   // the profile's server, e.g. https://yourinstance.com
 
     public LinkRouter(Uri server)
     {

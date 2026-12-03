@@ -9,7 +9,7 @@ namespace Mnemerynne.Core;
 public sealed class Profile
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..12];   // folder name; never changes
-    public string Server { get; set; } = "";                                // e.g. https://erynne.eternalhotels.com
+    public string Server { get; set; } = "";                                // e.g. https://yourinstance.com
     public string Name { get; set; } = "Mnemerynne";                        // the server's product name (its branding)
     public string? IconUrl { get; set; }                                    // the server's brand mark
     public string? ClientId { get; set; }                                   // our OAuth client on that server
@@ -69,7 +69,7 @@ public sealed class ProfileStore
     public Profile? Startup() => Find(Default) ?? Profiles.FirstOrDefault();
 
     /// <summary>
-    /// A server address as typed ("erynne.eternalhotels.com", "https://x/", "http://localhost:8000") made into
+    /// A server address as typed ("yourinstance.com", "https://x/", "http://localhost:8000") made into
     /// the origin the app uses, or null when it can't be one. https is assumed when no scheme is given; plain http
     /// is only accepted for this computer (a dev server), since the token and cookies would travel in the clear.
     /// </summary>

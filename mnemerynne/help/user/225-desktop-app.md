@@ -7,7 +7,7 @@ It's for people in the group an admin picked. If you're in it, **Preferences →
 ## Setting it up
 
 1. On **Preferences → Desktop app**, download the Windows installer and run it. It doesn't need admin rights.
-2. The first time it opens, it asks which server to use. The work one is filled in; press **Add**.
+2. The first time it opens, it asks which server to use. Type the address you open Mnemerynne at in your browser (it replaces the example, `https://yourinstance.com`), then press **Add**.
 3. A sign-in window opens. Sign in as usual and choose **Allow**. The page says what the app may do.
 4. **Settings** opens: tick the libraries to show in File Explorer, then **Save**.
 

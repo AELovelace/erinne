@@ -142,7 +142,7 @@ That takes the test drive out of File Explorer (it reads the same `MNEMERYNNE_DE
 
 Run `Mnemerynne-Desktop-Setup-<version>.exe` (from Preferences → Desktop app, once published). It installs to
 `%LOCALAPPDATA%\Programs\Mnemerynne Desktop` with a Start-menu entry and starts with Windows (`--background`, tray
-only). The first start asks for the server (the work one is filled in), then opens the sign-in window and Settings.
+only). The first start asks for the server (an example, https://yourinstance.com, is filled in and selected, so typing replaces it), then opens the sign-in window and Settings.
 
 It needs the **Microsoft Edge WebView2 Runtime**. Windows 11 has it; the installer warns on a Windows 10 PC without it.
 

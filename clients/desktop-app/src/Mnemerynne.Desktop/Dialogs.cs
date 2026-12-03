@@ -100,12 +100,12 @@ public sealed class SignInWindow : Window
 }
 
 /// <summary>
-/// "Add a server": type its address (the work one is filled in), the app checks it's a Mnemerynne and picks up its
+/// "Add a server": type its address (an example, https://yourinstance.com, is filled in and selected), the app checks it's a Mnemerynne and picks up its
 /// name and icon. Returns the new profile, or null when cancelled.
 /// </summary>
 public sealed class AddServerWindow : Window
 {
-    public const string DefaultServer = "https://erynne.eternalhotels.com";
+    public const string DefaultServer = "https://yourinstance.com";   // an example address, selected so typing replaces it
 
     private readonly TextBox _address = new() { Text = DefaultServer, Margin = new Thickness(0, 6, 0, 0), Padding = new Thickness(6, 4, 6, 4) };
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0), Foreground = Brushes.Firebrick };
